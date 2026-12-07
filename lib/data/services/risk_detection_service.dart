@@ -518,6 +518,8 @@ class RiskDetectionService {
 
   Future<void> cancelSos() async {
     _sosTriggered = false;
+    // Cancelling the SOS also releases the trigger latch.
+    _lastTriggerAt = null;
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
     try {
@@ -552,6 +554,9 @@ class RiskDetectionService {
       ));
     }
     _sosTriggered = false;
+    // The user confirmed they are safe — clear the trigger latch too
+    // so a shake / volume combo works again immediately.
+    _lastTriggerAt = null;
 
     final contacts = await FirebaseFirestore.instance
         .collection('users')
@@ -594,6 +599,29 @@ class RiskDetectionService {
   // INTERNAL
   // ═══════════════════════════════════════════════════════════════════════
 
+  /// How long a discrete trigger (shake / volume combo) stays
+  /// latched after firing. The latch exists so one panic gesture
+  /// doesn't notify contacts twice, but it has to expire — otherwise
+  /// the trigger only works once per app launch, since nothing else
+  /// clears `_sosTriggered` outside a monitoring session.
+  static const Duration _triggerLatchWindow = Duration(minutes: 5);
+  DateTime? _lastTriggerAt;
+
+  /// Whether a discrete trigger may fire an SOS right now.
+  ///
+  /// Blocked while an SOS is still active and the previous trigger
+  /// fired inside [_triggerLatchWindow]. Once the window expires the
+  /// trigger fires again — a second emergency later in the day must
+  /// still work without the user reopening Safety Status first.
+  bool _canFireTrigger() {
+    final at = _lastTriggerAt;
+    final stale = at != null &&
+        DateTime.now().difference(at) > _triggerLatchWindow;
+    if (_sosTriggered && !stale) return false;
+    _lastTriggerAt = DateTime.now();
+    return true;
+  }
+
   /// Start / stop the shake detector's accelerometer subscription.
   /// The `shake` package overwrites its subscription on every
   /// `startListening()` without cancelling the old one, so both
@@ -611,7 +639,7 @@ class RiskDetectionService {
   }
 
   void _onShakeDetected([ShakeEvent? event]) {
-    if (_sosTriggered) return;
+    if (!_canFireTrigger()) return;
     _sosTriggered = true;
     final result = RiskResult(
       level: RiskLevel.high,
@@ -1003,10 +1031,10 @@ class RiskDetectionService {
   /// Direct-fire SOS for a volume-combo hit. Mirrors [_onShakeDetected]:
   /// one bypass event, set `_sosTriggered`, emit a `RiskLevel.high`
   /// result, capture a training example, dispatch SOS in the
-  /// background. Idempotent — `_sosTriggered` guards against
+  /// background. Idempotent — [_canFireTrigger] guards against
   /// double-firing if the user mashes volume again.
   Future<void> _onDiscreetTrigger() async {
-    if (_sosTriggered) return;
+    if (!_canFireTrigger()) return;
     _sosTriggered = true;
     final result = RiskResult(
       level: RiskLevel.high,
@@ -1032,6 +1060,15 @@ class RiskDetectionService {
   /// platform-channel handler to exercise the wiring.
   @visibleForTesting
   Future<void> debugFireDiscreetTrigger() => _onDiscreetTrigger();
+
+  /// Test-only: backdate the last discrete-trigger fire past the
+  /// latch window, so the "a second emergency still works" behaviour
+  /// can be checked without waiting five minutes.
+  @visibleForTesting
+  void debugExpireTriggerLatch() {
+    _lastTriggerAt =
+        DateTime.now().subtract(_triggerLatchWindow + const Duration(minutes: 1));
+  }
 
   /// Open the mic + YAMNet if voice-trigger is on and we're
   /// currently monitoring. No-op when monitoring isn't running
@@ -1105,6 +1142,7 @@ class RiskDetectionService {
   @visibleForTesting
   void debugResetSosState() {
     _sosTriggered = false;
+    _lastTriggerAt = null;
     _lastKeywordAt = null;
     _lastKeywordConfidence = 0.0;
     _lastResult = null;

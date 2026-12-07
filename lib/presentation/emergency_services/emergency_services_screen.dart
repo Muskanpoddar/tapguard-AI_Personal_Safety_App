@@ -62,32 +62,34 @@ class _EmergencyServicesScreenState
   }
 
   // ── Phone call helper ────────────────────────────────────────────────
-  // One-tap dial via `tel:` URI. We don't auto-place the
-  // call — the OS dialer opens with the number pre-filled
-  // and the user taps the call button. This is the standard
-  // pattern for safety apps on both Android and iOS and
-  // doesn't require the runtime `CALL_PHONE` permission.
+  // Dial via `tel:` URI. We don't auto-place the call — the OS dialer
+  // opens with the number pre-filled and the user taps the call
+  // button. This is the standard pattern for safety apps on both
+  // Android and iOS and doesn't require the runtime `CALL_PHONE`
+  // permission.
   Future<void> _dial(String number) async {
     HapticFeedback.lightImpact();
     final uri = Uri(scheme: 'tel', path: number);
     try {
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri);
-      } else {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.sos,
-            content: Text(
-              'No dialer app available on this device.',
-              style: const TextStyle(
-                fontFamily: 'Poppins',
-                fontWeight: FontWeight.w600,
-              ),
+      // Launch directly rather than gating on `canLaunchUrl`:
+      // that check is subject to Android 11+ package-visibility
+      // filtering, so a dialer we didn't declare in <queries>
+      // reported "no dialer available" even though the OS could
+      // start it fine.
+      if (await launchUrl(uri)) return;
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.sos,
+          content: Text(
+            'No dialer app available on this device.',
+            style: const TextStyle(
+              fontFamily: 'Poppins',
+              fontWeight: FontWeight.w600,
             ),
           ),
-        );
-      }
+        ),
+      );
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

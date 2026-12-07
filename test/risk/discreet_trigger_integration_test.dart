@@ -185,5 +185,26 @@ void main() {
       expect(secondEventLanded, false,
           reason: 'after the first SOS, the gate must stay closed');
     });
+
+    // The latch used to be a one-way door: once a trigger had fired,
+    // nothing outside a monitoring session cleared it, so the trigger
+    // only worked once per app launch. It now expires.
+    test('the trigger latch expires so a later emergency still fires',
+        () async {
+      final r = RiskDetectionService();
+      r.debugResetSosState();
+
+      await r.debugFireDiscreetTrigger();
+      expect(r.sosTriggered, true);
+
+      // Backdate the latch past its window.
+      r.debugExpireTriggerLatch();
+
+      final result = _nextDiscreetResult(r);
+      await r.debugFireDiscreetTrigger();
+      final captured = await result;
+      expect(captured.factors['trigger'], 'discreet_combo',
+          reason: 'an expired latch must let the trigger fire again');
+    });
   });
 }

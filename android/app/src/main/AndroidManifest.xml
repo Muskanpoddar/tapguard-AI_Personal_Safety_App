@@ -151,6 +151,32 @@
             <action android:name="android.intent.action.SENDTO"/>
             <data android:scheme="sms"/>
         </intent>
+        <!-- The dialer. Android 11+ filters package visibility, so
+             without this the Emergency Help long-press-to-dial path
+             reports "no dialer app available" even though the OS can
+             start the dialer fine. Both action variants are declared
+             because dialers register DIAL and/or VIEW/BROWSABLE. -->
+        <intent>
+            <action android:name="android.intent.action.DIAL"/>
+            <data android:scheme="tel"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <category android:name="android.intent.category.BROWSABLE"/>
+            <data android:scheme="tel"/>
+        </intent>
+        <!-- Maps apps, for the Emergency Help "MAPS" action — same
+             package-visibility reason as the dialer above. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <category android:name="android.intent.category.BROWSABLE"/>
+            <data android:scheme="geo"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <category android:name="android.intent.category.BROWSABLE"/>
+            <data android:scheme="https"/>
+        </intent>
     </queries>
 
 </manifest>
