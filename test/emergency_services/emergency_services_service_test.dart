@@ -553,4 +553,77 @@ void main() {
       );
     });
   });
+
+  // Overpass answers runtime errors with an XML document even
+  // though the query asked for JSON — and it answers with HTTP 200,
+  // so the status check alone doesn't catch it. Before this was
+  // handled, the user saw "FormatException: Unexpected character
+  // (at character 1) <?xml version=..." instead of the reason.
+  group('Overpass error bodies', () {
+    test('surfaces the <remark> from an XML error body', () {
+      const xml =
+          '<?xml version="1.0" encoding="UTF-8"?>\n'
+          '<osm>\n'
+          '  <remark>runtime error: Query timed out after 25 seconds</remark>\n'
+          '</osm>';
+      expect(
+        () => svc.debugParseOverpassBody(xml, originLat: 0, originLng: 0),
+        throwsA(
+          predicate<Object>(
+            (e) => e.toString().contains('Query timed out after 25 seconds'),
+            'should surface the server remark',
+          ),
+        ),
+      );
+    });
+
+    test('surfaces the first line of a plain-text error body', () {
+      expect(
+        () => svc.debugParseOverpassBody(
+          'OSM3S Response\n\nThe data included in this document is ...',
+          originLat: 0,
+          originLng: 0,
+        ),
+        throwsA(
+          predicate<Object>(
+            (e) => e.toString().contains('OSM3S Response'),
+            'should surface the body text',
+          ),
+        ),
+      );
+    });
+
+    test('rejects a JSON body that carries a server remark', () {
+      const body =
+          '{"elements":[],"remark":"runtime error: Query out of memory"}';
+      expect(
+        () => svc.debugParseOverpassBody(body, originLat: 0, originLng: 0),
+        throwsA(
+          predicate<Object>(
+            (e) => e.toString().contains('out of memory'),
+            'should surface the remark',
+          ),
+        ),
+      );
+    });
+
+    test('parses a clean JSON body without complaint', () {
+      final places = svc.debugParseOverpassBody(
+        jsonEncode({
+          'elements': [
+            {
+              'type': 'node',
+              'lat': 17.39,
+              'lon': 78.49,
+              'tags': {'amenity': 'police', 'name': 'Station'},
+            },
+          ],
+        }),
+        originLat: 17.39,
+        originLng: 78.49,
+      );
+      expect(places, hasLength(1));
+      expect(places.first.name, 'Station');
+    });
+  });
 }

@@ -14,7 +14,7 @@ A Flutter personal-safety app with a real-time on-device AI risk engine. Users p
 | **SOS dispatch** | `lib/data/services/sos/` | SMS + OneSignal push + Firestore notification per trusted contact, with an offline outbox |
 | **Live session** | `lib/presentation/session/live_session_screen.dart` | Paired phone sees the other party's live location + a 2-minute check-in that auto-SOSes if unconfirmed |
 | **Safety timer / scheduled check-in** | `lib/presentation/safety_timer/` | Live timer and a future check-in scheduled as a local notification (survives the app being closed) |
-| **Emergency Help** | `lib/presentation/emergency_services/` | Country quick-dial helplines (8 presets) + live nearest police / hospital / pharmacy via OpenStreetMap Overpass |
+| **Emergency Help** | `lib/presentation/emergency_services/` | Country quick-dial helplines (9 presets) + live nearest police / hospital / pharmacy via OpenStreetMap Overpass |
 | **Walk With Me** | session `kind='walk'` | Timer + "I arrived safely"; auto-SOS on expiry |
 | **Fall detection** | `lib/data/services/risk/fall_detector.dart` | Impact (≥25 m/s²) followed by 3 s of stillness ⇒ confirmed ⇒ 30 s "I'm safe" countdown |
 | **Shake to SOS** | `RiskDetectionService._onShakeDetected` | Accelerometer shake detection fires SOS directly |
@@ -89,7 +89,7 @@ The Safety Status screen, SOS auto-trigger, and home tile all consume this singl
 
 | Tier | Feature | Notes |
 |---|---|---|
-| 1.A | **Emergency Help** | `helplines.dart` (IN/US/GB/CA/AU/IE/NZ/EU), `emergency_services_service.dart` (Overpass queries, 10-min cache, haversine distance), country override persisted. Tap a CALL button → **SOS screen**; long-press → **dial that number only**. |
+| 1.A | **Emergency Help** | `helplines.dart` (IN/NP/US/GB/CA/AU/IE/NZ/EU), `emergency_services_service.dart` (Overpass queries across 5 mirrors, 10-min cache, haversine distance), country override persisted. Tap a CALL button → **SOS screen**; long-press → **dial that number only**. |
 | 1.1 | **Walk With Me** | `SessionModel.kind='walk'`, auto-SOS on expiry, "I arrived safely". |
 | 1.2 | **Discreet triggers** | 5 volume-down presses in 3 s. Android `MainActivity.kt` forwards `KEYCODE_VOLUME_DOWN` through `tapguard/volume_keys`. |
 | 1.3 | **Fake call** | Singleton timer + full-screen incoming-call UI with ring pulses and vibration. |
@@ -229,6 +229,23 @@ flutter build apk --release      # release APK
 ```
 
 **Android permissions requested at runtime:** location, microphone, notifications, camera (QR), NFC. `SEND_SMS` and the alarm permissions are declared in the manifest.
+
+### 16 KB page-size support
+
+Android 15+ devices can run with 16 KB memory pages, and Google Play requires 16 KB support for apps targeting API 35+. The build handles it:
+
+- `packaging { jniLibs { useLegacyPackaging = false } }` — native libs are stored uncompressed and zip-aligned to a 16 KB boundary.
+- The unused TFLite **GPU delegate** (`libtensorflowlite_gpu_jni.so`) is excluded from the APK — it is never loaded (we only use the CPU delegate) and its `GNU_RELRO` segment ends mid-page, which SIGSEGVs on a 16 KB device.
+- `androidx.datastore` is forced to **1.2.1**, the first release whose `libdatastore_shared_counter.so` has a 16 KB-aligned `GNU_RELRO` segment. 1.1.7 (the version Firebase pulls in) does not.
+
+Verify a build with:
+
+```bash
+# APK zip alignment — expect "Verification successful"
+$ANDROID_HOME/build-tools/36.1.0/zipalign -c -P 16 -v 4 build/app/outputs/flutter-apk/app-debug.apk
+```
+
+> The "Android app compatibility — this app isn't 16 KB-compatible" dialog that some devices show on launch is a **debug-build-only** warning from the platform's `PageSizeMismatchDialog`, and its RELRO check is known to report correctly-aligned libraries as failures ([issue 564679026](https://issuetracker.google.com/issues/564679026)). A release build does not show it.
 
 ---
 

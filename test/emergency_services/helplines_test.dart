@@ -13,7 +13,8 @@ void main() {
     test('contains the expected country codes', () {
       expect(
         kHelplinesByCountry.keys,
-        containsAll(<String>['IN', 'US', 'CA', 'GB', 'IE', 'AU', 'NZ', 'EU']),
+        containsAll(
+            <String>['IN', 'NP', 'US', 'CA', 'GB', 'IE', 'AU', 'NZ', 'EU']),
       );
     });
 
@@ -89,6 +90,24 @@ void main() {
       final numbers = h.helplines.map((h) => h.number).toSet();
       expect(numbers, contains('112'));
     });
+
+    test('NP exposes the Nepalese emergency set', () {
+      final h = kHelplinesByCountry['NP']!;
+      final numbers = h.helplines.map((h) => h.number).toSet();
+      expect(numbers, contains('100'), reason: 'NP must include Police 100');
+      expect(numbers, contains('101'), reason: 'NP must include Fire 101');
+      expect(numbers, contains('102'),
+          reason: 'NP must include Ambulance 102');
+      expect(numbers, contains('103'),
+          reason: 'NP must include Traffic Police 103');
+      expect(numbers, contains('112'), reason: 'NP must include ERSS 112');
+      expect(numbers, contains('1114'),
+          reason: 'NP must include Armed Police Force 1114');
+      expect(numbers, contains('1145'),
+          reason: 'NP must include Women helpline 1145');
+      expect(numbers, contains('1166'),
+          reason: 'NP must include Mental health / crisis 1166');
+    });
   });
 
   group('helplinesFor()', () {
@@ -155,6 +174,9 @@ void main() {
       expect(helplinesFor('AU').primary.number, '000');
       expect(helplinesFor('NZ').primary.number, '111');
       expect(helplinesFor('EU').primary.number, '112');
+      // Nepal has no unified number that works in every district, so
+      // the Police Control Room (100) is the primary.
+      expect(helplinesFor('NP').primary.number, '100');
     });
   });
 
@@ -164,6 +186,11 @@ void main() {
         expect(kHelplinesByCountry.containsKey(code), isTrue,
             reason: '$code missing from kHelplinesByCountry');
       }
+    });
+
+    test('Nepal sits directly after India in the picker', () {
+      expect(kHelplineCountryOrder[0], 'IN');
+      expect(kHelplineCountryOrder[1], 'NP');
     });
   });
 

@@ -243,9 +243,20 @@ class EmergencyServicesNotifier
     } catch (e) {
       state = state.copyWith(
         loading: false,
-        error: 'Could not fetch nearby services: $e',
+        error: 'Could not load nearby services.\n'
+            '${_stripExceptionPrefix(e)}\n\n'
+            'The quick-dial helplines above still work.',
       );
     }
+  }
+
+  /// Dart prefixes every `throw Exception('…')` with "Exception: ".
+  /// Strip it so the user reads the reason, not the wrapper.
+  String _stripExceptionPrefix(Object e) {
+    final text = e.toString();
+    return text.startsWith('Exception: ')
+        ? text.substring('Exception: '.length)
+        : text;
   }
 
   String _readableError(Object e) {

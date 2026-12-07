@@ -112,10 +112,18 @@ class EmergencyServicesService {
   ///
   /// Order matters: keep the largest / most-reliable instance
   /// first (`overpass-api.de`), then the volunteer mirrors.
+  ///
+  /// These mirrors come and go — a mirror can answer with an
+  /// HTML/XML error page for days at a time while the operator
+  /// rebuilds its database (`kumi.systems` did exactly that in
+  /// Dec 2026). Hence the extra instances: five chances before
+  /// we give up on the nearby-places lookup.
   static const List<String> _overpassEndpoints = [
     'https://overpass-api.de/api/interpreter',
     'https://overpass.kumi.systems/api/interpreter',
     'https://overpass.private.coffee/api/interpreter',
+    'https://overpass.osm.jp/api/interpreter',
+    'https://overpass.osm.ch/api/interpreter',
   ];
 
   /// Per-request timeout for Overpass. 8 s is enough for any
@@ -299,8 +307,17 @@ class EmergencyServicesService {
     const radii = <double>[5000, 10000, 25000];
 
     Object? lastError;
-    for (final r in radii) {
-      for (final endpoint in endpoints) {
+    // True once a mirror answered successfully — even with nothing
+    // nearby. A reachable service with no results is not a failure;
+    // it should render the "nothing nearby" card, not an error.
+    bool sawSuccess = false;
+    // Endpoint-major: each mirror gets the smallest radius first
+    // and only widens when the mirror answered successfully with
+    // nothing. A mirror that errored (server down, query rejected)
+    // won't do any better with a bigger radius, so we move on to
+    // the next mirror instead of burning 3× the requests on it.
+    for (final endpoint in endpoints) {
+      for (final r in radii) {
         final query = _overpassQuery(lat, lng, amenities, r);
         try {
           final results = await _runOverpass(
@@ -315,18 +332,20 @@ class EmergencyServicesService {
             _cacheAt[key] = DateTime.now();
             return results;
           }
-          // Empty result — try the next radius. Don't cache an
-          // empty list because a future radius might succeed.
+          sawSuccess = true;
+          // Empty result — try a wider radius on this mirror.
+          // Don't cache an empty list because a future radius
+          // might succeed.
         } catch (e) {
           lastError = e;
-          // Try the next endpoint / radius combination.
+          break;
         }
       }
     }
 
-    if (lastError != null) {
+    if (!sawSuccess && lastError != null) {
       throw Exception(
-        'All Overpass mirrors failed. Last error: $lastError',
+        'Could not reach the nearby-places service. $lastError',
       );
     }
     // Empty results at every radius — surface as empty list so
@@ -399,12 +418,31 @@ class EmergencyServicesService {
 
   /// Parse an Overpass JSON body into [EmergencyPlace]s, sorted
   /// by ascending distance from (originLat, originLng).
+  ///
+  /// Overpass answers errors with an XML (or plain-text) document
+  /// even when the query asked for JSON — a runtime error such as
+  /// "Query timed out" comes back as HTTP 200 with an XML body.
+  /// Decoding that as JSON throws a bare `FormatException` which
+  /// tells the user nothing, so we read the server's own message
+  /// out of the body instead.
   List<EmergencyPlace> _parseOverpassBody(
     String body, {
     required double originLat,
     required double originLng,
   }) {
+    final trimmed = body.trimLeft();
+    if (!trimmed.startsWith('{')) {
+      throw Exception(_overpassErrorText(body));
+    }
     final decoded = jsonDecode(body) as Map<String, dynamic>;
+    // A JSON response can still carry a server-side remark (the
+    // query ran out of time or memory part-way through). Treat it
+    // as a failure rather than silently showing a short list as if
+    // it were complete.
+    final remark = decoded['remark'] as String?;
+    if (remark != null && remark.trim().isNotEmpty) {
+      throw Exception(remark.trim());
+    }
     final elements = (decoded['elements'] as List?) ?? const [];
     final results = <EmergencyPlace>[];
     for (final raw in elements) {
@@ -419,6 +457,36 @@ class EmergencyServicesService {
       (a, b) => a.distanceMeters.compareTo(b.distanceMeters),
     );
     return results;
+  }
+
+  /// Pull a human-readable reason out of a non-JSON Overpass
+  /// response. Overpass puts the reason in `<remark>…</remark>`;
+  /// other failure modes (a WAF block, a reverse proxy) return a
+  /// plain HTML or text page, so we fall back to its first line.
+  String _overpassErrorText(String body) {
+    final remark = RegExp(
+      r'<remark[^>]*>(.*?)</remark>',
+      dotAll: true,
+      caseSensitive: false,
+    ).firstMatch(body);
+    if (remark != null) {
+      final text = remark
+          .group(1)!
+          .replaceAll(RegExp(r'<[^>]+>'), '')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      if (text.isNotEmpty) return text;
+    }
+    final firstLine = body
+        .split('\n')
+        .map((l) => l.trim())
+        .firstWhere((l) => l.isNotEmpty, orElse: () => '')
+        .replaceAll(RegExp(r'<[^>]+>'), '')
+        .trim();
+    if (firstLine.isEmpty) return 'Overpass returned an empty response';
+    return firstLine.length > 200
+        ? '${firstLine.substring(0, 200)}…'
+        : firstLine;
   }
 
   /// Build the Overpass QL query. Pulls nodes + ways + relations
@@ -458,6 +526,17 @@ class EmergencyServicesService {
     double radius,
   ) =>
       _overpassQuery(lat, lng, amenities, radius);
+
+  /// Test-only: parse an Overpass response body. Throws with the
+  /// server's own error text when the body isn't JSON (Overpass
+  /// answers runtime errors with an XML document).
+  @visibleForTesting
+  List<EmergencyPlace> debugParseOverpassBody(
+    String body, {
+    required double originLat,
+    required double originLng,
+  }) =>
+      _parseOverpassBody(body, originLat: originLat, originLng: originLng);
 
   /// Convert an Overpass element into an [EmergencyPlace].
   /// Returns null when the element is missing data we can't

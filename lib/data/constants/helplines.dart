@@ -14,6 +14,7 @@
 //
 // Sources (last verified Sep 2026):
 //   India      — https://112.gov.in/, https://lbn.erss.in/
+//   Nepal      — https://www.nepalpolice.gov.np/stations/emergency-contacts/
 //   United States — https://www.fcc.gov/consumers/guides/911-wireless-services
 //   United Kingdom — https://www.gov.uk/emergency-services-999-and-112
 //   EU         — https://ec.europa.eu/info/law/law-enforcement-and-emergency-services_en
@@ -127,6 +128,83 @@ const Map<String, CountryHelplines> kHelplinesByCountry = {
         label: 'Disaster Management',
         number: '1077',
         icon: '⛑️',
+      ),
+    ],
+  ),
+  'NP': CountryHelplines(
+    countryCode: 'NP',
+    countryName: 'Nepal',
+    flag: '🇳🇵',
+    helplines: [
+      // Nepal has no nationwide unified number that works in every
+      // district, so the Police Control Room (100) is the primary —
+      // it is what Nepal Police publishes as the emergency number
+      // and what callers are advised to dial first. 112 is the
+      // unified ERSS line, but its coverage still varies by
+      // district, so it sits below 100 rather than above it.
+      Helpline(
+        label: 'Police Control Room',
+        number: '100',
+        icon: '👮',
+        description: 'Nepal Police — the nationwide emergency number. '
+            'Call this first.',
+      ),
+      Helpline(
+        label: 'Emergency (All)',
+        number: '112',
+        icon: '🚨',
+        description: 'Unified ERSS line — coverage varies by district',
+      ),
+      Helpline(
+        label: 'Ambulance',
+        number: '102',
+        icon: '🚑',
+      ),
+      Helpline(
+        label: 'Fire',
+        number: '101',
+        icon: '🚒',
+      ),
+      Helpline(
+        label: 'Traffic Police',
+        number: '103',
+        icon: '🚦',
+      ),
+      Helpline(
+        label: 'Armed Police Force',
+        number: '1114',
+        icon: '🪖',
+        description: 'APF — armed response, high-risk situations',
+      ),
+      Helpline(
+        label: 'Tourist Police',
+        number: '1144',
+        icon: '🧳',
+        description: 'Assistance for tourists and trekkers',
+      ),
+      Helpline(
+        label: 'Women Helpline',
+        number: '1145',
+        icon: '👩',
+        description: 'Domestic abuse, harassment, women in distress',
+      ),
+      Helpline(
+        label: 'Mental Health / Crisis',
+        number: '1166',
+        icon: '💬',
+        description: 'Suicide prevention, counselling',
+      ),
+      Helpline(
+        label: 'Child Helpline',
+        number: '1098',
+        icon: '🧒',
+        description: 'Childline — for children in need',
+      ),
+      Helpline(
+        label: 'Disaster Emergency Centre',
+        number: '1234',
+        icon: '⛑️',
+        description: 'NEMA / District Emergency Operation Centre',
       ),
     ],
   ),
@@ -312,6 +390,7 @@ bool _isEuropeanUnion(String code) {
 /// the most likely entry first.
 const List<String> kHelplineCountryOrder = [
   'IN',
+  'NP',
   'US',
   'GB',
   'CA',
