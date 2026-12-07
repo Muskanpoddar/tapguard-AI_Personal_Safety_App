@@ -150,27 +150,10 @@ class MainActivity : FlutterActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    /// `onKeyDown` is the legacy entry point that some Android
-    /// versions and OEMs route volume keys through (Samsung One UI
-    /// in particular has historically bypassed `dispatchKeyEvent`
-    /// for "trusted" volume keys). Override both for belt-and-braces
-    /// coverage -- returning super's result means "let the default
-    /// handler also run" so the OS volume UI still works.
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        return when (keyCode) {
-            KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    dispatchVolume("onVolumeDown")
-                }
-                super.onKeyDown(keyCode, event)
-            }
-            KeyEvent.KEYCODE_VOLUME_UP -> {
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    dispatchVolume("onVolumeUp")
-                }
-                super.onKeyDown(keyCode, event)
-            }
-            else -> super.onKeyDown(keyCode, event)
-        }
-    }
+    // NOTE: `onKeyDown` is deliberately NOT overridden. `Activity
+    // .dispatchKeyEvent` first offers the event to the view hierarchy
+    // and, when nothing consumes it, falls through to `onKeyDown` --
+    // so overriding both forwarded every physical press to Dart
+    // twice. The "5 presses in 3 s" combo then fired after 3 real
+    // presses. `dispatchKeyEvent` above is the single entry point.
 }

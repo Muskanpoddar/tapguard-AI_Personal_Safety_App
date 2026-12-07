@@ -16,6 +16,11 @@
 //     `dispatchKeyEvent` to forward
 //     `KEYCODE_VOLUME_DOWN` / `KEYCODE_VOLUME_UP` presses into
 //     the channel as `{"pressed": true}`.
+//   * Scope limit: `dispatchKeyEvent` only fires while the app
+//     Activity has focus, so the combo works while TapGuard is
+//     open — NOT from the lock screen or another app. Intercepts
+//     that work in the background need an AccessibilityService,
+//     which Play Store policy restricts; not worth the cost.
 //   * iOS: not supported for this iteration. Volume buttons
 //     require AVAudioSession / private API, and Shake-to-SOS plus
 //     the privacy toggle's iOS no-op still leave users with a

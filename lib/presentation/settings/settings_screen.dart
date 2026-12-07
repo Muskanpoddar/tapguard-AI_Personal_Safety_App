@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
 import '../../data/services/auth_session_service.dart';
+import '../../data/services/risk_detection_service.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -13,6 +14,72 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _notificationsEnabled = true;
   bool _locationHintsEnabled = true;
   bool _isLoggingOut = false;
+
+  // ── Safety triggers ──────────────────────────────────────────────────
+  // The three ways to fire SOS without touching the SOS screen. They
+  // live here as well as in Privacy & Permissions because they are
+  // the toggles users look for first. Each one persists through
+  // RiskDetectionService and takes effect immediately.
+  bool _shakeDetection = true;
+  bool _discreetTriggers = false;
+  bool _fallDetection = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTriggerPrefs();
+  }
+
+  Future<void> _loadTriggerPrefs() async {
+    final prefs = await RiskDetectionService().loadPreferences();
+    if (!mounted) return;
+    setState(() {
+      _shakeDetection = prefs['shakeDetection'] == true;
+      _discreetTriggers = prefs['discreetTriggersEnabled'] == true;
+      _fallDetection = prefs['fallDetectionEnabled'] == true;
+    });
+  }
+
+  void _showTriggerToast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          message,
+          style: const TextStyle(fontFamily: 'Poppins'),
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _onShakeChanged(bool value) async {
+    setState(() => _shakeDetection = value);
+    await RiskDetectionService().setShakeDetectionEnabled(value);
+    _showTriggerToast(
+      value ? 'Shake detection on' : 'Shake detection off',
+    );
+  }
+
+  Future<void> _onDiscreetTriggersChanged(bool value) async {
+    setState(() => _discreetTriggers = value);
+    await RiskDetectionService().setDiscreetTriggersEnabled(value);
+    _showTriggerToast(
+      value
+          ? 'Discreet triggers on — press volume-down 5× in 3s to fire SOS'
+          : 'Discreet triggers off',
+    );
+  }
+
+  Future<void> _onFallDetectionChanged(bool value) async {
+    setState(() => _fallDetection = value);
+    await RiskDetectionService().setFallDetectionEnabled(value);
+    _showTriggerToast(
+      value
+          ? 'Fall detection on — we will alert contacts if a fall is confirmed'
+          : 'Fall detection off',
+    );
+  }
 
   Future<void> _showComingSoon(String featureName) async {
     if (!mounted) return;
@@ -154,6 +221,60 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => _showComingSoon('Random setting action'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          _SectionTitle(title: 'Safety triggers', color: accent),
+          const SizedBox(height: 8),
+          _SettingsCard(
+            child: Column(
+              children: [
+                SwitchListTile.adaptive(
+                  value: _shakeDetection,
+                  activeThumbColor: accent,
+                  activeTrackColor: accent.withValues(alpha: 0.35),
+                  title: const Text(
+                    'Shake detection',
+                    style: TextStyle(fontFamily: 'Poppins'),
+                  ),
+                  subtitle: const Text(
+                    'Shake your phone to fire an SOS alert',
+                    style: TextStyle(fontFamily: 'Poppins', fontSize: 12),
+                  ),
+                  onChanged: _onShakeChanged,
+                ),
+                const Divider(height: 1),
+                SwitchListTile.adaptive(
+                  value: _discreetTriggers,
+                  activeThumbColor: accent,
+                  activeTrackColor: accent.withValues(alpha: 0.35),
+                  title: const Text(
+                    'Discreet triggers',
+                    style: TextStyle(fontFamily: 'Poppins'),
+                  ),
+                  subtitle: const Text(
+                    'Press volume-down 5 times within 3 seconds to fire SOS',
+                    style: TextStyle(fontFamily: 'Poppins', fontSize: 12),
+                  ),
+                  onChanged: _onDiscreetTriggersChanged,
+                ),
+                const Divider(height: 1),
+                SwitchListTile.adaptive(
+                  value: _fallDetection,
+                  activeThumbColor: accent,
+                  activeTrackColor: accent.withValues(alpha: 0.35),
+                  title: const Text(
+                    'Fall detection',
+                    style: TextStyle(fontFamily: 'Poppins'),
+                  ),
+                  subtitle: const Text(
+                    'Detects a fall and gives you 30 seconds to confirm '
+                    'you are OK',
+                    style: TextStyle(fontFamily: 'Poppins', fontSize: 12),
+                  ),
+                  onChanged: _onFallDetectionChanged,
                 ),
               ],
             ),

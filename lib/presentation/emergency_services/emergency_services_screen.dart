@@ -35,9 +35,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/constants/app_colors.dart';
+import '../../core/routes/app_routes.dart';
 import '../../data/constants/helplines.dart';
 import '../../data/services/emergency_services_service.dart';
-import '../../data/services/sos_service.dart';
 import '../../providers/emergency_services_provider.dart';
 
 class EmergencyServicesScreen extends ConsumerStatefulWidget {
@@ -105,81 +105,15 @@ class _EmergencyServicesScreenState
     }
   }
 
-  // ── Cancel-then-SOS trigger ─────────────────────────────────────────
-  // Long-press style "I'm in danger" flow bound to the CALL buttons
-  // on the Emergency Help screen. On long-press we show a
-  // full-screen 3-second countdown overlay. If the user cancels,
-  // nothing happens (the call is not placed, no SOS is dispatched).
-  // If the timer expires we:
-  //   * fire the SOS pipeline (notify trusted contacts, broadcast
-  //     live location, write the Firestore notification), and
-  //   * auto-dial the chosen emergency number (police station,
-  //     hospital, or the country primary helpline) so the user
-  //     doesn't have to navigate back to a phone app while panicking.
-  //
-  // A plain tap on the same button just dials the number — no
-  // countdown, no SOS. That matches the user-facing expectation
-  // that a phone-call button should behave like a phone-call
-  // button unless they explicitly opt into the danger flow by
-  // holding for ~1 s.
-  Future<void> _triggerSosThenDial({
-    required String number,
-    required String title,
-    String? subTitle,
-  }) async {
-    HapticFeedback.heavyImpact();
-
-    final fired = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      barrierColor: Colors.black.withValues(alpha: 0.78),
-      builder: (ctx) => _SosCountdownDialog(
-        title: title,
-        subTitle: subTitle,
-        // User asked (Sept 2026): "make it 3 sec" — the cancel
-        // window before SOS+dial fires. Was 5 s; trimmed to 3 s
-        // so the emergency flow doesn't feel slow while still
-        // giving the user enough time to abort an accidental
-        // long-press.
-        seconds: 3,
-        onCancel: () => Navigator.of(ctx).pop(false),
-        onExpire: () => Navigator.of(ctx).pop(true),
-      ),
-    );
-
-    if (fired != true || !mounted) return;
-
-    // Fire-and-forget the SOS pipeline. We don't await — the SOS
-    // dispatch is the standard pipeline (SMS via outbox + push +
-    // Firestore notification). We don't block the dialer launch on
-    // it because the user is in an emergency and the phone call is
-    // the more time-critical action.
-    unawaited(
-      SosService().triggerSos().catchError((Object e) {
-        debugPrint('[EmergencyHelp] SOS trigger failed: $e');
-        return 0;
-      }),
-    );
-
-    // Auto-dial the chosen number. Goes through the same `tel:`
-    // URI as `_dial` so we don't need CALL_PHONE permission.
-    unawaited(_dial(number));
-
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: AppColors.sos,
-        duration: const Duration(seconds: 3),
-        content: Text(
-          'SOS triggered. Dialing $title.',
-          style: const TextStyle(
-            fontFamily: 'Poppins',
-            fontWeight: FontWeight.w700,
-            color: Colors.white,
-          ),
-        ),
-      ),
-    );
+  // ── SOS navigation ────────────────────────────────────────────────────
+  // Tapping a CALL button opens the SOS screen, where the user
+  // confirms before anything is dispatched to their trusted contacts.
+  // Long-pressing the same button is the "just give me the number"
+  // path: it opens the phone dialer with the number pre-filled and
+  // does nothing else.
+  void _goToSos() {
+    HapticFeedback.lightImpact();
+    Navigator.of(context).pushNamed(AppRoutes.sos);
   }
 
   @override
@@ -264,9 +198,8 @@ class _EmergencyServicesScreenState
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Tap CALL = dial only. Long-press (3 s) to also '
-              'alert your trusted contact + broadcast location '
-              '(3 s to cancel).',
+              'Tap CALL = open the SOS screen. Long-press = dial '
+              'that number only.',
               style: const TextStyle(
                 fontFamily: 'Poppins',
                 fontSize: 11.5,
@@ -445,30 +378,22 @@ class _EmergencyServicesScreenState
         ),
         const SizedBox(height: 10),
         // Big "primary" call card — the unified emergency number
-        // for the user's country. Tap → 5 s cancel countdown → SOS
-        // pipeline + auto-dial. See [_triggerSosThenDial].
+        // for the user's country. Tap → SOS screen, long-press →
+        // dialer.
         _primaryHelplineCard(
           primary: primary,
-          // Tap = plain dial (no SOS). The user just wants to call.
-          onTap: () => _dial(primary.number),
-          // Long-press (3 s) = SOS + auto-dial with cancel window.
-          onLongPress: () => _triggerSosThenDial(
-            number: primary.number,
-            title: 'Calling ${primary.label}',
-            subTitle: '${primary.number} • ${primary.description ?? ''}',
-          ),
+          // Tap = open the SOS screen (user confirms the dispatch).
+          onTap: _goToSos,
+          // Long-press = dial this number only, nothing else.
+          onLongPress: () => _dial(primary.number),
         ),
         if (rest.isNotEmpty) ...[
           const SizedBox(height: 10),
           for (final h in rest) ...[
             _helplineRow(
               h: h,
-              onTap: () => _dial(h.number),
-              onLongPress: () => _triggerSosThenDial(
-                number: h.number,
-                title: 'Calling ${h.label}',
-                subTitle: h.description,
-              ),
+              onTap: _goToSos,
+              onLongPress: () => _dial(h.number),
             ),
             const SizedBox(height: 6),
           ],
@@ -892,15 +817,10 @@ class _EmergencyServicesScreenState
               if (p.phone != null)
                 Expanded(
                   child: GestureDetector(
-                    // Tap → plain dial (no SOS). Long-press (3 s) →
-                    // SOS + auto-dial with a cancel window.
-                    onTap: () => _dial(p.phone!),
-                    onLongPress: () => _triggerSosThenDial(
-                      number: p.phone!,
-                      title: 'Calling ${p.name}',
-                      subTitle:
-                          '${p.amenityLabel} • ${p.distanceLabel} • ${p.phone}',
-                    ),
+                    // Tap → SOS screen. Long-press → dial this
+                    // number only.
+                    onTap: _goToSos,
+                    onLongPress: () => _dial(p.phone!),
                     child: Container(
                       padding: const EdgeInsets.symmetric(vertical: 10),
                       decoration: BoxDecoration(
@@ -1228,230 +1148,6 @@ class _ErrorCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(10),
               ),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ── SOS countdown dialog ────────────────────────────────────────────
-// Full-screen overlay with a 5-second countdown. If the user taps
-// CANCEL we pop with `false` (nothing happens — no SOS, no call).
-// If the timer reaches 0 we pop with `true` and the caller fires
-// the SOS pipeline + auto-dial. The pulse animation grows the SOS
-// ring as the seconds count down so the user can read at a glance
-// how much time they have left to abort.
-class _SosCountdownDialog extends StatefulWidget {
-  const _SosCountdownDialog({
-    required this.title,
-    required this.onCancel,
-    required this.onExpire,
-    this.subTitle,
-    this.seconds = 5,
-  });
-
-  final String title;
-  final String? subTitle;
-  final int seconds;
-  final VoidCallback onCancel;
-  final VoidCallback onExpire;
-
-  @override
-  State<_SosCountdownDialog> createState() => _SosCountdownDialogState();
-}
-
-class _SosCountdownDialogState extends State<_SosCountdownDialog>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final Animation<double> _pulse;
-  Timer? _ticker;
-  int _remaining = 0;
-  bool _expired = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _remaining = widget.seconds;
-    _controller = AnimationController(
-      vsync: this,
-      duration: Duration(seconds: widget.seconds),
-    )..forward();
-    _pulse = Tween<double>(begin: 0.85, end: 1.10).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeOut),
-    );
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      setState(() => _remaining = (_remaining - 1).clamp(0, widget.seconds));
-      if (_remaining <= 0 && !_expired) {
-        _expired = true;
-        _ticker?.cancel();
-        widget.onExpire();
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _ticker?.cancel();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return PopScope(
-      canPop: false,
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Icon(
-                  Icons.warning_amber_rounded,
-                  color: Colors.white,
-                  size: 56,
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  'TRIGGERING SOS',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontFamily: 'Poppins',
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white70,
-                    letterSpacing: 2.0,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  widget.title,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontFamily: 'Poppins',
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.white,
-                    height: 1.2,
-                  ),
-                ),
-                if (widget.subTitle != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    widget.subTitle!,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontFamily: 'Poppins',
-                      fontSize: 13,
-                      color: Colors.white.withValues(alpha: 0.85),
-                      height: 1.3,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 32),
-                ScaleTransition(
-                  scale: _pulse,
-                  child: _countdownRing(),
-                ),
-                const SizedBox(height: 28),
-                Text(
-                  'Auto-SOS in $_remaining second${_remaining == 1 ? '' : 's'}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontFamily: 'Poppins',
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 36),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed: () {
-                      _ticker?.cancel();
-                      widget.onCancel();
-                    },
-                    icon: const Icon(Icons.close_rounded, color: Colors.white),
-                    label: const Text(
-                      'CANCEL',
-                      style: TextStyle(
-                        fontFamily: 'Poppins',
-                        fontSize: 16,
-                        fontWeight: FontWeight.w900,
-                        color: Colors.white,
-                        letterSpacing: 1.2,
-                      ),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.white.withValues(alpha: 0.18),
-                      padding: const EdgeInsets.symmetric(vertical: 18),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        side: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.6),
-                          width: 1.4,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _countdownRing() {
-    final pct = widget.seconds == 0 ? 0.0 : _remaining / widget.seconds;
-    return SizedBox(
-      width: 160,
-      height: 160,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          SizedBox(
-            width: 160,
-            height: 160,
-            child: CircularProgressIndicator(
-              value: pct,
-              strokeWidth: 8,
-              backgroundColor: Colors.white.withValues(alpha: 0.18),
-              valueColor:
-                  const AlwaysStoppedAnimation<Color>(Colors.white),
-            ),
-          ),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '$_remaining',
-                style: const TextStyle(
-                  fontFamily: 'Poppins',
-                  fontSize: 56,
-                  fontWeight: FontWeight.w900,
-                  color: Colors.white,
-                  height: 1.0,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                _remaining == 1 ? 'second' : 'seconds',
-                style: TextStyle(
-                  fontFamily: 'Poppins',
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white.withValues(alpha: 0.8),
-                ),
-              ),
-            ],
           ),
         ],
       ),

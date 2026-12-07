@@ -80,8 +80,28 @@ class RiskDetectionService {
   final ModelHealthMonitor _healthMonitor = ModelHealthMonitor();
   ModelHealth get modelHealth => _healthMonitor.current;
 
-  // ── Shake (kept for parity with the previous engine) ──────────────────
+  // ── Shake-to-SOS trigger ─────────────────────────────────────────────
+  // The accelerometer-based shake trigger. `_shakeDetectionEnabled` is
+  // the user-facing opt-in (Settings + Privacy). When it is off the
+  // ShakeDetector never subscribes to the sensor stream, so the
+  // toggle genuinely turns the feature off. Persisted under
+  // `risk.shake_detection`.
   late final ShakeDetector _shakeDetector;
+  bool _shakeDetectionEnabled = true;
+  bool get shakeDetectionEnabled => _shakeDetectionEnabled;
+
+  /// True while the ShakeDetector holds an accelerometer subscription.
+  /// The `shake` package's `startListening()` replaces its own
+  /// subscription without cancelling the previous one, so every call
+  /// goes through [_startShakeListening] / [_stopShakeListening] to
+  /// avoid leaking sensor streams.
+  bool _shakeListening = false;
+
+  /// Test-only: whether the ShakeDetector currently holds an
+  /// accelerometer subscription. Pins "the toggle actually stops the
+  /// sensor", which is the whole point of the gate.
+  @visibleForTesting
+  bool get debugShakeListening => _shakeListening;
 
   // ── State ──────────────────────────────────────────────────────────────
   final _resultCtrl = StreamController<RiskResult>.broadcast();
@@ -250,7 +270,12 @@ class RiskDetectionService {
   RiskDetectionService _init() {
     if (_initialized) return this;
     _initialized = true;
-    _shakeDetector = ShakeDetector.autoStart(
+    // `waitForStart`, not `autoStart`: `autoStart` subscribes to the
+    // accelerometer inside the constructor, so the trigger was live
+    // from app start regardless of the user's toggle — and the
+    // second `startListening()` in [startMonitoring] leaked the first
+    // subscription.
+    _shakeDetector = ShakeDetector.waitForStart(
       onPhoneShake: _onShakeDetected,
     );
     _motion.windowStream.listen((w) => _latestMotion = w);
@@ -391,7 +416,8 @@ class RiskDetectionService {
     if (_voiceTriggerEnabled) {
       await _audio.yamnet.load();
     }
-    _shakeDetector.startListening();
+    // Shake-to-SOS only listens when the user opted in.
+    if (_shakeDetectionEnabled) _startShakeListening();
 
     // Phase 6 — start battery profiling.
     _batteryProfiler.start();
@@ -443,14 +469,21 @@ class RiskDetectionService {
     _isMonitoring = false;
     _evalTimer?.cancel();
     _evalTimer = null;
-    _shakeDetector.stopListening();
-    // Tier 2 — drop the fall detector subscription so the background
-    // sensors don't keep the engine awake when monitoring is off.
-    await _fallSub?.cancel();
-    _fallSub = null;
-    await _fallDetector.unbind();
+    // Shake-to-SOS owns its own accelerometer subscription, so it
+    // keeps running when no monitoring session is active — the
+    // trigger must work from the Home screen, not just from Safety
+    // Status.
+    if (!_shakeDetectionEnabled) _stopShakeListening();
+    // Tier 2 — fall detection needs the motion window stream. Keep
+    // it alive when the user opted in so a confirmed fall is still
+    // detected outside a monitoring session.
+    if (!_fallDetectionEnabled) {
+      await _fallSub?.cancel();
+      _fallSub = null;
+      await _fallDetector.unbind();
+    }
     await Future.wait([
-      _motion.stop(),
+      if (!_fallDetectionEnabled) _motion.stop(),
       _audio.stop(),
       _location.stop(),
       _context.stop(),
@@ -560,6 +593,22 @@ class RiskDetectionService {
   // ═══════════════════════════════════════════════════════════════════════
   // INTERNAL
   // ═══════════════════════════════════════════════════════════════════════
+
+  /// Start / stop the shake detector's accelerometer subscription.
+  /// The `shake` package overwrites its subscription on every
+  /// `startListening()` without cancelling the old one, so both
+  /// calls are guarded by [_shakeListening].
+  void _startShakeListening() {
+    if (_shakeListening) return;
+    _shakeListening = true;
+    _shakeDetector.startListening();
+  }
+
+  void _stopShakeListening() {
+    if (!_shakeListening) return;
+    _shakeListening = false;
+    _shakeDetector.stopListening();
+  }
 
   void _onShakeDetected([ShakeEvent? event]) {
     if (_sosTriggered) return;
@@ -763,6 +812,15 @@ class RiskDetectionService {
   }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('risk.shake_detection', shakeDetectionEnabled);
+    // Apply the shake gate immediately — the Privacy screen saves
+    // every toggle through here, so the sensor subscription has to
+    // follow the persisted value without waiting for a restart.
+    _shakeDetectionEnabled = shakeDetectionEnabled;
+    if (shakeDetectionEnabled) {
+      _startShakeListening();
+    } else {
+      _stopShakeListening();
+    }
     await prefs.setInt('risk.auto_timeout', autoTimeoutMinutes);
     await prefs.setInt('risk.location_accuracy', locationAccuracyLevel);
     await prefs.setBool('risk.voice_trigger_enabled', voiceTriggerEnabled);
@@ -782,6 +840,15 @@ class RiskDetectionService {
 
   Future<Map<String, dynamic>> loadPreferences() async {
     final prefs = await SharedPreferences.getInstance();
+    // Shake gate — hydrate before anything can call
+    // [startShakeListening] so the persisted opt-in is what the
+    // sensor subscription follows.
+    _shakeDetectionEnabled = prefs.getBool('risk.shake_detection') ?? true;
+    if (_shakeDetectionEnabled) {
+      _startShakeListening();
+    } else {
+      _stopShakeListening();
+    }
     final voice = prefs.getBool('risk.voice_trigger_enabled') ?? false;
     // Hydrate the in-memory cache so the gate is in effect before
     // the next startMonitoring() / keyword hit.
@@ -821,7 +888,7 @@ class RiskDetectionService {
     // detached, even though the in-memory flag says "on".
     await DiscreetTriggerService().setEnabled(discreet);
     return {
-      'shakeDetection': prefs.getBool('risk.shake_detection') ?? true,
+      'shakeDetection': _shakeDetectionEnabled,
       'autoTimeout': prefs.getInt('risk.auto_timeout') ?? 120,
       'locationAccuracy': prefs.getInt('risk.location_accuracy') ?? 1,
       'voiceTriggerEnabled': voice,
@@ -847,6 +914,22 @@ class RiskDetectionService {
       await startAudioIfPermitted();
     } else {
       await stopAudio();
+    }
+  }
+
+  // ── Shake detection ───────────────────────────────────────────────────
+  /// Flip the shake-to-SOS opt-in at runtime. Persists to
+  /// SharedPreferences and starts/stops the accelerometer
+  /// subscription immediately — the trigger owns its own sensor
+  /// stream, so it works with or without a monitoring session.
+  Future<void> setShakeDetectionEnabled(bool value) async {
+    _shakeDetectionEnabled = value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('risk.shake_detection', value);
+    if (value) {
+      _startShakeListening();
+    } else {
+      _stopShakeListening();
     }
   }
 
@@ -887,17 +970,22 @@ class RiskDetectionService {
     _fallDetectionEnabled = value;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('risk.fall_detection_enabled', value);
-    if (!_isMonitoring) return;
-    if (value) {
-      await _fallDetector.unbind();
-      _fallDetector.bind(_motion.windowStream);
-      _fallSub?.cancel();
-      _fallSub = _fallDetector.events.listen(_onFallEvent);
-    } else {
+    if (!value) {
       await _fallSub?.cancel();
       _fallSub = null;
       await _fallDetector.unbind();
+      // Release the motion collector if no monitoring session needs it.
+      if (!_isMonitoring) await _motion.stop();
+      return;
     }
+    // Enabling — the detector needs the motion window stream. Start
+    // the collector when no monitoring session is running so a
+    // confirmed fall is detected from any screen.
+    if (!_isMonitoring) _motion.start();
+    await _fallDetector.unbind();
+    _fallDetector.bind(_motion.windowStream);
+    await _fallSub?.cancel();
+    _fallSub = _fallDetector.events.listen(_onFallEvent);
   }
 
   // ── Scheduled Check-in (Tier 1) ─────────────────────────────────────

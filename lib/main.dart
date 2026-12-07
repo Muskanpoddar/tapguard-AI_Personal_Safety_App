@@ -16,6 +16,7 @@ import 'data/services/deep_link_service.dart';
 import 'data/services/notification_service.dart';
 import 'data/services/risk/baseline_store.dart';
 import 'data/services/risk/risk_training_example.dart';
+import 'data/services/risk_detection_service.dart';
 import 'data/services/scheduled_notifications_service.dart';
 import 'data/services/sos/offline_sos_dispatcher.dart';
 import 'data/services/sos/sos_outbox.dart';
@@ -166,6 +167,14 @@ void main() async {
   // just attaching to a platform channel and reading the cold-
   // start URI.
   unawaited(DeepLinkService().initialize());
+
+  // Construct the risk service at boot. Its constructor attaches the
+  // platform-channel handler for the volume-down combo, and
+  // `loadPreferences()` hydrates the persisted trigger opt-ins
+  // (shake / discreet / fall) plus starts the shake accelerometer
+  // subscription. Without this the combo only started working after
+  // the user happened to open a screen that touches the service.
+  unawaited(RiskDetectionService().loadPreferences());
 
   // ScheduledCheckInEnabledController hydrates from
   // RiskDetectionService in its build() so no override is needed

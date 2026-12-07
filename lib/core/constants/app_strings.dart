@@ -241,7 +241,7 @@ class AppStrings {
   // Tier 1.2 — Discreet Additional Triggers
   static const String discreetTriggers = 'Discreet Triggers';
   static const String discreetTriggersBody =
-      'Press volume-down 5 times within 3 seconds to trigger SOS — works even from the lock screen.';
+      'Press volume-down 5 times within 3 seconds to trigger SOS — Android, while TapGuard is open.';
   static const String dataPolicyNote =
       'All data is end-to-end encrypted. We never sell your personal information to third parties.';
   static const String viewPrivacyPolicy = 'View Privacy Policy';
