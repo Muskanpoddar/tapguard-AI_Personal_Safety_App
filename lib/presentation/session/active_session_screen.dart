@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import '../../core/navigation/safe_nav.dart';
 import 'package:flutter/services.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/routes/app_routes.dart';
@@ -450,7 +451,7 @@ class _ActiveSessionScreenState extends State<ActiveSessionScreen>
 
   void _navigateHome() {
     if (!mounted) return;
-    Navigator.of(context).pop();
+    safePop(context);
   }
 
   @override
@@ -474,7 +475,7 @@ class _ActiveSessionScreenState extends State<ActiveSessionScreen>
         backgroundColor: const Color(0xFFF4F3F8),
         elevation: 0,
         leading: GestureDetector(
-          onTap: () => Navigator.of(context).pop(),
+          onTap: () => safePop(context),
           child: Container(
             margin: const EdgeInsets.all(8),
             decoration: BoxDecoration(

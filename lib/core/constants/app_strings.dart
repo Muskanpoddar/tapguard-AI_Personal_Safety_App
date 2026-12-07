@@ -222,6 +222,26 @@ class AppStrings {
   static const String microphoneAccess = 'Microphone Access';
   static const String microphoneBody =
       'Used only for "Voice Trigger" mode. Listens for your specific distress keywords when you feel unsafe.';
+  // Phase 7 — explicit voice-trigger opt-in label and a stand-alone
+  // description for the Safety Status "LISTENING" indicator.
+  static const String voiceTrigger = 'Voice Trigger';
+  static const String voiceTriggerBody =
+      'Say "help", "stop", or "danger" to instantly trigger SOS';
+  static const String voiceListening = 'LISTENING';
+  // Custom voice keyword — free-form typed word the user wants
+  // to use as a personal safety trigger. They type whatever they
+  // want, then enroll by speaking it 3 times so audio detection
+  // can recognise it.
+  static const String customKeywordBody =
+      'Type any word you want — your own personal safety '
+      'trigger. After typing, tap "Enroll your voice" and say '
+      'it 3 times so audio detection can recognise you saying it.';
+  static String customKeywordSaved(String word) =>
+      'Custom keyword set to "$word" — speak it clearly to trigger SOS';
+  // Tier 1.2 — Discreet Additional Triggers
+  static const String discreetTriggers = 'Discreet Triggers';
+  static const String discreetTriggersBody =
+      'Press volume-down 5 times within 3 seconds to trigger SOS — works even from the lock screen.';
   static const String dataPolicyNote =
       'All data is end-to-end encrypted. We never sell your personal information to third parties.';
   static const String viewPrivacyPolicy = 'View Privacy Policy';
@@ -243,6 +263,78 @@ class AppStrings {
   static const String normal         = 'Normal';
   static const String sosTriggered   = 'SOS Triggered';
 
+  // ── Fake Call (Tier 1.3) ──────────────────────────────────────────────────
+  // Escape-tool feature: schedule a fake incoming call to use as an
+  // excuse to leave an uncomfortable situation. Mirrors the bSafe /
+  // UrSafe "Fake Call" flag-ship feature (their most-shared screenshot).
+  static const String fakeCall         = 'Fake Call';
+  static const String fakeCallSub      =
+      'Schedule a fake incoming call. Use it as a graceful way to exit any situation.';
+  static const String fakeCallPickDelay = 'Call in';
+  static const String fakeCallPickCaller = 'Caller name';
+  static const String fakeCallCallerHint = 'e.g. Mom, Boss';
+  static const String fakeCallSchedule  = 'Schedule call';
+  static const String fakeCallScheduled = 'Call scheduled';
+  static const String fakeCallIn       = 'Call in';
+  static const String fakeCallCancel   = 'Cancel call';
+  static const String fakeCallRinging  = 'Incoming call…';
+  static const String fakeCallAccept   = 'Accept';
+  static const String fakeCallDecline  = 'Decline';
+  static const String fakeCallInCall   = 'In call';
+  static const String fakeCallEnd      = 'End call';
+  static const String fakeCallDefaultCaller = 'Mom';
+  static const String fakeCallDelay30s  = '30 seconds';
+  static const String fakeCallDelay1m   = '1 minute';
+  static const String fakeCallDelay5m   = '5 minutes';
+  static const String fakeCallDelayCustom = 'Custom';
+
+  // ── Emergency Help (Tier 1.A) ────────────────────────────────────────────
+  // Country-specific quick-dial helplines + nearest police / hospital /
+  // pharmacy lookup. Surfaces the universal emergency numbers (112 / 911 /
+  // 999 / 000) one tap away, plus OSM-sourced nearby places with phone
+  // numbers so the user can call the nearest station without leaving the
+  // active SOS flow.
+  static const String emergencyHelp      = 'Emergency Help';
+  static const String emergencyHelpSub   =
+      'Quick-dial helplines and nearest police, hospital, or pharmacy.';
+  static const String emergencyHelpCta   = 'Open Emergency Help';
+  static const String nearestHelpCta     = 'Nearest Help';
+  static const String yourLocation       = 'Your location';
+  static const String locatingYou        = 'Locating you…';
+  static const String tapRefreshForLocation =
+      'Tap refresh to detect your location.';
+  static const String accuracyMeters     = 'Accuracy';
+  static const String quickDialHelplines = 'Quick-dial helplines';
+  static const String nearestServices    = 'Nearest services';
+  static const String callNow           = 'CALL NOW';
+  static const String call              = 'CALL';
+  static const String maps              = 'MAPS';
+  static const String filterAll         = 'All';
+  static const String filterPolice      = 'Police';
+  static const String filterHospitals   = 'Hospitals';
+  static const String filterPharmacy    = 'Pharmacy';
+  static const String changeCountry     = 'Change country';
+  static const String refreshLocation   = 'Refresh';
+  static const String basedOnLocation   = 'Based on your location';
+  static const String updatedAgo        = 'Updated';
+  static const String justNow           = 'just now';
+  static const String minutesAgo        = 'm ago';
+  static const String hoursAgo          = 'h ago';
+  static const String findingNearest    = 'Finding nearest services…';
+  static const String noNearbyServices  = 'No nearby services found';
+  static const String noNearbyHint       = 'Try a wider area or change the filter.';
+  static const String permissionDenied  =
+      'Location permission denied. Tap to grant access.';
+  static const String permissionDeniedForever =
+      'Location permission permanently denied. Open Settings → Apps → TapGuard → Permissions.';
+  static const String locationOff       =
+      'Location services are off. Enable GPS to find nearest help.';
+  static const String tryAgain          = 'Try again';
+  static const String noDialer          = 'No dialer app available on this device.';
+  static const String couldNotCall       = 'Could not place call';
+  static const String couldNotOpenMaps  = 'Could not open maps.';
+  static const String noMapsApp         = 'No maps app available.';
+
   // ── General ───────────────────────────────────────────────────────────────
   static const String ok             = 'OK';
   static const String confirm        = 'Confirm';
@@ -254,4 +346,111 @@ class AppStrings {
   static const String error          = 'Something went wrong';
   static const String retry          = 'Retry';
   static const String noInternet     = 'No internet connection';
+
+  // Offline SOS fallback (Tier 1 roadmap).
+  // Surfaces in the SOS screen above the big red button. Each
+  // string includes the "{count}" placeholder where the count
+  // of queued dispatches is substituted at render time.
+  static const String connectivityBannerOnline =
+      'Online · SMS + push will be sent';
+  static const String connectivityBannerCellular =
+      'Cellular only · SMS will send · push queued ({count})';
+  static const String connectivityBannerOffline =
+      'Offline · SMS best-effort · push queued ({count})';
+  static const String dispatchQueuedPill =
+      '{count} dispatch{plural} queued';
+  static const String dispatchQueuedTapHint =
+      'Tap to manage';
+  static const String dispatchQueuedRetryNow = 'Retry now';
+  static const String dispatchQueuedDiscard = 'Discard';
+  static const String dispatchQueuedDiscardAll = 'Discard all';
+  static const String dispatchQueuedEmpty =
+      'No queued dispatches';
+  static const String dispatchQueuedModalTitle = 'Queued dispatches';
+  static const String dispatchQueuedModalSubtitle =
+      'These will retry automatically when your device is back '
+      'online. You can also retry now or discard.';
+  static const String offlineSosPrivacyTitle = 'Offline fallback';
+  static const String offlineSosPrivacyBody =
+      'When you have signal but no internet (poor 3G, basement, '
+      'airplane mode later), Tapguard still sends SMS to your '
+      'trusted contacts and queues push notifications to retry '
+      'once you\'re back online. Always on — no toggle required.';
+
+  // ── Safety Timer (replaces Walk With Me; adds Scheduled Check-in) ──────
+  // The Safety Timer screen has two tabs:
+  //   * Live Timer — pick a duration (1 min – 8 h). Counts down;
+  //     at 0 a "Are you OK?" prompt appears with a 30 s grace.
+  //     No response → SOS to the chosen contact.
+  //   * Scheduled Check-in — pick a future time. A local notification
+  //     fires at that time even when the app is backgrounded; tapping
+  //     it opens the same prompt flow.
+  static const String safetyTimer = 'Safety Timer';
+  static const String safetyTimerSub =
+      'Set a check-in or timer. We\'ll alert your contact if you don\'t confirm.';
+  static const String safetyTimerLiveTab = 'Live Timer';
+  static const String safetyTimerScheduledTab = 'Scheduled Check-in';
+  static const String safetyTimerStart = 'Start timer';
+  static const String safetyTimerSchedule = 'Schedule check-in';
+  static const String safetyTimerRunning = 'Safety timer running';
+  static const String safetyTimerRunningScheduled = 'Scheduled check-in';
+  static const String safetyTimerRunningSub =
+      'If you don\'t confirm at the end, your trusted contact will be alerted automatically.';
+  static const String safetyTimerRunningSubScheduled =
+      'You\'ll be asked to confirm at this time. Tap "I\'m OK" within the grace window.';
+  // Live Timer duration picker (1 min – 8 hours).
+  static const String safetyTimerPickDuration = 'How long?';
+  static const String safetyTimerPreset5 = '5 min';
+  static const String safetyTimerPreset15 = '15 min';
+  static const String safetyTimerPreset30 = '30 min';
+  static const String safetyTimerPreset60 = '1 hour';
+  static const String safetyTimerPreset2h = '2 hours';
+  static const String safetyTimerPresetCustom = 'Custom';
+  static const String safetyTimerTooShort = 'Pick at least 1 minute.';
+  static const String safetyTimerTooLong = 'Pick no more than 8 hours.';
+  static const String safetyTimerPickContact = 'Who should we alert?';
+
+  // Scheduled Check-in time picker (5 min – 7 days).
+  static const String scheduledAt = 'Check in at';
+  static const String scheduledPickTime = 'Pick a time';
+  static const String scheduledPreset1h = '1 hour from now';
+  static const String scheduledPreset9am = 'Tomorrow 9 AM';
+  static const String scheduledPresetCustom = 'Custom time';
+  static const String scheduledTooSoon = 'Pick at least 5 minutes in the future.';
+  static const String scheduledTooFar = 'Pick within the next 7 days.';
+  static const String scheduledGrace = 'Grace window after ping';
+  static const String scheduledGrace15 = '15 seconds';
+  static const String scheduledGrace30 = '30 seconds';
+  static const String scheduledGrace60 = '1 minute';
+  static const String scheduledConfirmToastPrefix = 'Check-in set for ';
+  static const String scheduledDisabledHint =
+      'Enable Scheduled Check-in in Privacy & Permissions.';
+
+  // Prompt-phase copy (new for Safety Timer).
+  // Replaces the previous "fire SOS instantly" behaviour with a
+  // 30-second "Are you OK?" confirmation window.
+  static const String promptAreYouOk = 'Are you OK?';
+  static const String promptAreYouOkSub =
+      'Tap below to confirm you\'re safe. We\'ll alert your contact otherwise.';
+  static const String promptImOk = 'I\'m OK';
+  static const String promptAlertNow = 'Alert my contacts now';
+  static const String promptCancelSilent = 'Cancel without notifying';
+  static const String promptAutoSosInPrefix = 'Auto-SOS in ';
+  static const String promptContactsNotified = 'Contacts notified';
+  static const String promptWalkSafeTitle = 'You\'re safe';
+  static const String promptWalkSafeBody =
+      'Your trusted contact has been notified that you\'re safe.';
+
+  // Shared between Live Timer + Scheduled Check-in tabs. Names
+  // kept from the original Walk With Me screen so the safety-timer
+  // setup/active code reads naturally; copy was rewritten to
+  // match the new "Safety Timer" feature name.
+  static const String safetyTimerNote = 'Short note (optional)';
+  static const String safetyTimerNoteHint =
+      'e.g. Walking from library, back by 10pm';
+  static const String safetyTimerNoContacts =
+      'Add a trusted contact first to start a Safety Timer.';
+  // Buttons on the active screen.
+  static const String iArrivedSafely = 'I\'m OK — end timer';
+  static const String walkEndSession = 'Cancel timer';
 }

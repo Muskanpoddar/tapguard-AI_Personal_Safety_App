@@ -239,3 +239,42 @@ exports.onSessionEnded = onDocumentUpdated(
     return null;
   }
 );
+
+// ── Trigger 4: Receiver joined — flip state to 'active' ──────────────────
+// When the contact-shared session invite is accepted — either by the
+// receiver tapping Accept in the app (`SessionService.acceptSession`)
+// or by the web-fallback user tapping "Share My Location" on
+// `/session.html` — `receiverJoined` flips from false to true. The
+// web-fallback path can't write `state` directly (Firestore rules
+// restrict which fields an anonymous session can mutate to keep
+// receivers from spoofing owner fields), so this trigger bridges
+// that gap. We only act on the false → true transition and only
+// when the session is still marked `pending` — a receiver joining
+// an already-active session is a no-op.
+exports.onReceiverJoined = onDocumentUpdated(
+  'sessions/{sessionId}',
+  async (event) => {
+    const before = event.data.before.data();
+    const after  = event.data.after.data();
+
+    if (before.receiverJoined === after.receiverJoined) return null;
+    if (!after.receiverJoined) return null;
+    if (after.state === 'active') return null;
+    if (!after.isActive) return null;
+
+    try {
+      await event.data.after.ref.update({
+        state: 'active',
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      console.log(
+        `Session ${event.params.sessionId} auto-flipped to active ` +
+        `after receiver joined`,
+      );
+    } catch (err) {
+      console.error('onReceiverJoined write failed:', err);
+    }
+
+    return null;
+  }
+);

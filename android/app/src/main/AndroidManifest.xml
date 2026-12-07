@@ -9,6 +9,14 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+    <!-- Scheduled Check-in (Safety Timer): fires a local notification at the
+         user-picked future time. USE_EXACT_ALARM is the Android 13+
+         replacement for SCHEDULE_EXACT_ALARM that doesn't require a user
+         grant for calendar/timer use cases (Play-Store policy friendly
+         when categorized as a safety app). SCHEDULE_EXACT_ALARM remains
+         for Android 12 where USE_EXACT_ALARM doesn't exist. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- AI risk detection: mic for wake-word spotter. Audio stays on-device. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -48,6 +56,32 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
 
+            <!-- Deep-link handler — tapping the SMS shareUrl
+                 (https://tapguard-0.web.app/s/{sessionId}) on a phone
+                 with TapGuard installed opens the app straight into
+                 LiveSessionScreen instead of the browser. The /s/**
+                 path is what createSession builds in
+                 SessionService._url; the same path is also rewritten
+                 to /session.html by Firebase Hosting for the web
+                 fallback. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https"
+                      android:host="tapguard-0.web.app"
+                      android:pathPrefix="/s/"/>
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="http"
+                      android:host="tapguard-0.web.app"
+                      android:pathPrefix="/s/"/>
+            </intent-filter>
+
             <intent-filter>
                 <action android:name="android.nfc.action.NDEF_DISCOVERED"/>
                 <category android:name="android.intent.category.DEFAULT"/>
@@ -72,6 +106,38 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+
+        <!-- Offline-SOS retry: when the OS reports a connectivity
+             change, the receiver wakes MainActivity which forwards
+             a `drain_outbox` MethodChannel call into Dart. The
+             receiver is exported=false because we never accept
+             external broadcasts — the OS sends CONNECTIVITY_ACTION
+             to registered receivers regardless of the flag. -->
+        <receiver
+            android:name=".ConnectivityChangeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.net.conn.CONNECTIVITY_CHANGE" />
+            </intent-filter>
+        </receiver>
+
+        <!-- flutter_local_notifications — Scheduled Check-in (Safety Timer).
+             The two receivers below are required by the package so
+             scheduled alarms survive process death and device reboot.
+             Without them, a notification scheduled for "1 hour from
+             now" only fires while the app process is alive and is
+             dropped after a reboot. -->
+        <receiver android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+        <receiver android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
 
     </application>
 

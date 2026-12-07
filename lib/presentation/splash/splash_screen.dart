@@ -532,71 +532,22 @@ class _LogoCard extends StatelessWidget {
           ),
         ],
       ),
-      child: const Center(child: _ShieldIcon(size: 62)),
+      // The new TapGuard logo is generated as a transparent PNG
+      // (`assets/images/tapguard_logo_splash.png`) so it composites
+      // cleanly over the splash gradient. See `docs/_gen_logo.py`
+      // for the source — re-run that to regenerate if the brand
+      // ever changes.
+      child: const Center(
+        child: Padding(
+          padding: EdgeInsets.all(8),
+          child: Image(
+            image: AssetImage('assets/images/tapguard_logo_splash.png'),
+            fit: BoxFit.contain,
+          ),
+        ),
+      ),
     );
   }
-}
-
-class _ShieldIcon extends StatelessWidget {
-  final double size;
-  const _ShieldIcon({required this.size});
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(painter: _ShieldPainter()),
-    );
-  }
-}
-
-class _ShieldPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-
-    // Shield body
-    canvas.drawPath(
-      Path()
-        ..moveTo(w * 0.50, h * 0.04)
-        ..lineTo(w * 0.10, h * 0.20)
-        ..lineTo(w * 0.10, h * 0.52)
-        ..cubicTo(w * 0.10, h * 0.76, w * 0.32, h * 0.92, w * 0.50, h * 0.97)
-        ..cubicTo(w * 0.68, h * 0.92, w * 0.90, h * 0.76, w * 0.90, h * 0.52)
-        ..lineTo(w * 0.90, h * 0.20)
-        ..close(),
-      Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.fill,
-    );
-
-    // Person head
-    canvas.drawCircle(
-      Offset(w * 0.50, h * 0.37),
-      w * 0.115,
-      Paint()
-        ..color = const Color(0xFF7C4DFF)
-        ..style = PaintingStyle.fill,
-    );
-
-    // Person body arc
-    canvas.drawPath(
-      Path()
-        ..moveTo(w * 0.22, h * 0.72)
-        ..quadraticBezierTo(w * 0.22, h * 0.56, w * 0.50, h * 0.56)
-        ..quadraticBezierTo(w * 0.78, h * 0.56, w * 0.78, h * 0.72),
-      Paint()
-        ..color = const Color(0xFF7C4DFF)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = w * 0.07
-        ..strokeCap = StrokeCap.round,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class _BackgroundRings extends StatelessWidget {

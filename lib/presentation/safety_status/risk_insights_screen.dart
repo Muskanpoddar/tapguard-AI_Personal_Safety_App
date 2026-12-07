@@ -26,6 +26,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../core/navigation/safe_nav.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tapguard/core/constants/app_colors.dart';
 import 'package:tapguard/core/constants/app_strings.dart';
@@ -84,7 +85,7 @@ class _RiskInsightsScreenState extends ConsumerState<RiskInsightsScreen> {
         backgroundColor: const Color(0xFFF4F3F8),
         elevation: 0,
         leading: GestureDetector(
-          onTap: () => Navigator.of(context).pop(),
+          onTap: () => safePop(context),
           child: Container(
             margin: const EdgeInsets.all(8),
             decoration: BoxDecoration(

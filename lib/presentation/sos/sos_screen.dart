@@ -17,12 +17,19 @@
 import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import '../../core/navigation/safe_nav.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:vibration/vibration.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/constants/app_strings.dart';
+import '../../core/routes/app_routes.dart';
+import '../../data/services/connectivity_service.dart';
 import '../../data/services/risk_detection_service.dart';
 import '../../data/services/sos_service.dart';
+import '../../data/services/sos/sos_outbox.dart';
+import '../../data/services/sos/sos_outbox_retry_worker.dart';
+import '../../providers/connectivity_provider.dart';
 import '../../providers/profile_provider.dart';
 import '../../providers/sos_provider.dart';
 
@@ -202,7 +209,7 @@ class _SosScreenState extends ConsumerState<SosScreen>
       _flashTimer?.cancel();
       _risk.cancelSos();
       unawaited(ref.read(sosControllerProvider.notifier).cancel());
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) safePop(context);
     }
   }
 
@@ -221,7 +228,7 @@ class _SosScreenState extends ConsumerState<SosScreen>
     await ref.read(sosControllerProvider.notifier).cancel();
     await _risk.sendSafetyConfirmation();
 
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) safePop(context);
   }
 
   // ── Side effects when state changes ──────────────────────────────────────
@@ -334,7 +341,7 @@ class _SosScreenState extends ConsumerState<SosScreen>
       child: Row(
         children: [
           GestureDetector(
-            onTap: () => Navigator.of(context).pop(),
+            onTap: () => safePop(context),
             child: Container(
               width: 40,
               height: 40,
@@ -358,34 +365,53 @@ class _SosScreenState extends ConsumerState<SosScreen>
           ),
           const Spacer(),
           if (isActive)
+            // Wrapped in Flexible + FittedBox.scaleDown so the pill can
+            // shrink if a short screen (e.g. landscape / split-screen)
+            // squeezes it. Previously a bare `Flexible(child: Container)`
+            // overflowed by ~50 px because the two flanking `Spacer()`
+            // widgets (each flex:1) ate the leftover space and the
+            // Flexible got allocated less than its intrinsic content width.
             Flexible(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(
-                  color: AppColors.sos.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(50),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _PulsingDot(color: AppColors.sos),
-                    const SizedBox(width: 8),
-                    const Text(
-                      'SOS ACTIVE',
-                      style: TextStyle(
-                        fontFamily: 'Poppins',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.sos,
-                        letterSpacing: 0.8,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppColors.sos.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(50),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _PulsingDot(color: AppColors.sos),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'SOS ACTIVE',
+                        style: TextStyle(
+                          fontFamily: 'Poppins',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.sos,
+                          letterSpacing: 0.8,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
           const Spacer(),
-          const SizedBox(width: 40),
+          // Tier 1.A — Emergency Help shortcut. Persistent across both
+          // idle and active SOS states so the user can call police /
+          // fire / hospital without leaving the active flow. Tapping
+          // pushes the Emergency Services screen, which surfaces
+          // country-specific helplines (112 / 100 / 911 / etc.) and
+          // OSM-sourced nearby places with phone numbers.
+          _NearestHelpButton(
+            onTap: () => Navigator.of(context).pushNamed(
+              AppRoutes.emergencyServices,
+            ),
+          ),
         ],
       ),
     );
@@ -398,6 +424,9 @@ class _SosScreenState extends ConsumerState<SosScreen>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const SizedBox(height: 12),
+            _buildConnectivityBanner(),
+            const SizedBox(height: 12),
             _buildStatusBadge(isActive: isActive),
             const SizedBox(height: 32),
             _buildSosButton(isActive: isActive, isBusy: isBusy),
@@ -585,6 +614,155 @@ class _SosScreenState extends ConsumerState<SosScreen>
     );
   }
 
+  // ── Offline SOS banner + queued-dispatch pill ────────────────────────────
+  /// Banner that surfaces the current connectivity state above
+  /// the big red button. Three variants:
+  ///   * online       — short green label, hidden if user prefers.
+  ///   * cellularOnly — amber label with "{n} queued" count.
+  ///   * offline      — red label with "{n} queued" count.
+  ///
+  /// The pill below it (built into the banner widget) tappable
+  /// surface opens the queued-dispatches modal so the user can
+  /// retry now or discard individual entries.
+  Widget _buildConnectivityBanner() {
+    final state = ref.watch(connectivityCurrentProvider);
+    final queuedCount = ref.watch(sosOutboxSizeProvider).value ?? SosOutbox.size;
+    final showQueuedPill = queuedCount > 0;
+
+    Color bg;
+    Color fg;
+    IconData icon;
+    String label;
+    switch (state) {
+      case ConnectivityState.online:
+        bg = AppColors.success.withValues(alpha: 0.12);
+        fg = AppColors.success;
+        icon = Icons.wifi;
+        label = AppStrings.connectivityBannerOnline;
+        break;
+      case ConnectivityState.cellularOnly:
+        bg = AppColors.warning.withValues(alpha: 0.14);
+        fg = AppColors.warning;
+        icon = Icons.signal_cellular_alt;
+        label = AppStrings.connectivityBannerCellular
+            .replaceAll('{count}', queuedCount.toString());
+        break;
+      case ConnectivityState.offline:
+      case ConnectivityState.unknown:
+        bg = AppColors.sos.withValues(alpha: 0.12);
+        fg = AppColors.sos;
+        icon = Icons.cloud_off;
+        label = AppStrings.connectivityBannerOffline
+            .replaceAll('{count}', queuedCount.toString());
+        break;
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(40),
+            border: Border.all(color: fg.withValues(alpha: 0.35)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: fg),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (showQueuedPill) ...[
+          const SizedBox(height: 8),
+          _buildQueuedPill(queuedCount),
+        ],
+      ],
+    );
+  }
+
+  /// Tappable pill showing how many dispatches are queued for
+  /// retry. Tap → opens the manage modal.
+  Widget _buildQueuedPill(int count) {
+    final plural = count == 1 ? '' : 'es';
+    final text = AppStrings.dispatchQueuedPill
+        .replaceAll('{count}', count.toString())
+        .replaceAll('{plural}', plural);
+    return InkWell(
+      onTap: _openQueuedModal,
+      borderRadius: BorderRadius.circular(30),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(30),
+          border: Border.all(color: AppColors.sos.withValues(alpha: 0.45)),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.sos.withValues(alpha: 0.10),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.schedule, size: 14, color: AppColors.sos),
+            const SizedBox(width: 6),
+            Text(
+              '$text · ${AppStrings.dispatchQueuedTapHint}',
+              style: TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: AppColors.sos,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Modal listing every queued entry with Retry now / Discard
+  /// controls. Uses `setState` + `SosOutbox.markAttempt` / `remove`
+  /// so the user can intervene without waiting for the next
+  /// connectivity-change tick.
+  Future<void> _openQueuedModal() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => _QueuedDispatchesSheet(
+        onChanged: () {
+          // Size stream already updates _outboxSizeProvider; the
+          // setState here just rebuilds the banner so the pill
+          // disappears the moment the box is empty.
+          if (mounted) setState(() {});
+        },
+      ),
+    );
+  }
+
   Widget _buildStatusBadge({required bool isActive}) {
     final color = isActive ? AppColors.sos : AppColors.primary;
     final label = isActive ? 'SOS ACTIVATED' : 'READY TO SEND';
@@ -754,7 +932,7 @@ class _SosScreenState extends ConsumerState<SosScreen>
 
           // Back home
           GestureDetector(
-            onTap: () => Navigator.of(context).pop(),
+            onTap: () => safePop(context),
             child: Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 16),
@@ -910,6 +1088,271 @@ class _PulsingDotState extends State<_PulsingDot>
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: widget.color.withValues(alpha: 0.5 + _ctrl.value * 0.5),
+        ),
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Tier 1.A — "NEAREST HELP" shortcut button for the SOS top bar.
+// Persistent across both idle and active SOS states so the user can
+// reach the Emergency Services screen (one-tap helplines + nearest
+// police / hospital / pharmacy) without leaving the active flow.
+// ═══════════════════════════════════════════════════════════════════════════
+class _NearestHelpButton extends StatelessWidget {
+  final VoidCallback onTap;
+  const _NearestHelpButton({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.mediumImpact();
+        onTap();
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: AppColors.sos,
+          borderRadius: BorderRadius.circular(50),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.sos.withValues(alpha: 0.35),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.local_hospital_rounded,
+              color: Colors.white,
+              size: 14,
+            ),
+            const SizedBox(width: 5),
+            const Text(
+              'NEAREST HELP',
+              style: TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+                letterSpacing: 0.8,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Bottom sheet listing every entry currently in the SOS outbox.
+/// Per-row Retry now / Discard buttons; a top-level "Discard all"
+/// wipes the whole box. All writes go through SosOutbox directly
+/// so the size stream + UI pill update immediately.
+class _QueuedDispatchesSheet extends StatefulWidget {
+  const _QueuedDispatchesSheet({required this.onChanged});
+  final VoidCallback onChanged;
+
+  @override
+  State<_QueuedDispatchesSheet> createState() => _QueuedDispatchesSheetState();
+}
+
+class _QueuedDispatchesSheetState extends State<_QueuedDispatchesSheet> {
+  late List<OutboxEntry> _entries;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final list = await SosOutbox.all();
+    if (!mounted) return;
+    setState(() {
+      _entries = list;
+      _loading = false;
+    });
+  }
+
+  Future<void> _retry(OutboxEntry e) async {
+    // Force a drain pass — the worker attempts Firestore + push
+    // for the entry. We don't await individual markAttempt; the
+    // worker handles it. The size stream + our _refresh() update
+    // the UI.
+    await SosOutboxRetryWorker.instance.drainOnce();
+    widget.onChanged();
+    await _refresh();
+  }
+
+  Future<void> _discard(OutboxEntry e) async {
+    await SosOutbox.remove(e.id);
+    widget.onChanged();
+    await _refresh();
+  }
+
+  Future<void> _discardAll() async {
+    await SosOutbox.clear();
+    widget.onChanged();
+    await _refresh();
+  }
+
+  String _reasonLabel(String reason) {
+    switch (reason) {
+      case OutboxReason.cellularOnly:
+        return 'Cellular only';
+      case OutboxReason.offline:
+        return 'Offline';
+      case OutboxReason.pushFailed:
+        return 'Push failed';
+      case OutboxReason.firestoreFailed:
+        return 'Firestore failed';
+      default:
+        return reason;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: 20,
+          right: 20,
+          top: 16,
+          bottom: 16 + MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Drag handle.
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: Colors.black12,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            Text(
+              AppStrings.dispatchQueuedModalTitle,
+              style: const TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              AppStrings.dispatchQueuedModalSubtitle,
+              style: const TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 12,
+                color: AppColors.textSecondary,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 16),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_entries.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Center(
+                  child: Text(
+                    AppStrings.dispatchQueuedEmpty,
+                    style: const TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 13,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ),
+              )
+            else
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 360),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: _entries.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final e = _entries[i];
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        e.contactName,
+                        style: const TextStyle(
+                          fontFamily: 'Poppins',
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        '${_reasonLabel(e.reason)} · attempt ${e.attempts}',
+                        style: const TextStyle(
+                          fontFamily: 'Poppins',
+                          fontSize: 11,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextButton(
+                            onPressed: () => _retry(e),
+                            style: TextButton.styleFrom(
+                              foregroundColor: AppColors.success,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                            ),
+                            child: Text(AppStrings.dispatchQueuedRetryNow),
+                          ),
+                          TextButton(
+                            onPressed: () => _discard(e),
+                            style: TextButton.styleFrom(
+                              foregroundColor: AppColors.sos,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                            ),
+                            child: Text(AppStrings.dispatchQueuedDiscard),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            if (_entries.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: _discardAll,
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.sos,
+                  ),
+                  child: Text(AppStrings.dispatchQueuedDiscardAll),
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );

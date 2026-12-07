@@ -15,6 +15,7 @@
 // Uses OpenStreetMap tiles — completely free, no API key required.
 
 import 'package:flutter/material.dart';
+import '../../core/navigation/safe_nav.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -130,7 +131,7 @@ class _GeofenceSetupScreenState extends State<GeofenceSetupScreen>
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       );
-      Navigator.of(context).pop();
+      safePop(context);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -157,7 +158,7 @@ class _GeofenceSetupScreenState extends State<GeofenceSetupScreen>
         backgroundColor: const Color(0xFFF4F3F8),
         elevation: 0,
         leading: GestureDetector(
-          onTap: () => Navigator.of(context).pop(),
+          onTap: () => safePop(context),
           child: Container(
             margin: const EdgeInsets.all(8),
             decoration: BoxDecoration(

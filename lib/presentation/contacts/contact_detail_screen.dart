@@ -12,11 +12,14 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import '../../core/navigation/safe_nav.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:telephony/telephony.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/routes/app_routes.dart';
 import '../../data/models/contact_model.dart';
+import '../../data/models/session_model.dart';
 import '../../data/services/notification_service.dart';
 import '../../providers/profile_provider.dart';
 import '../../providers/session_provider.dart';
@@ -41,6 +44,7 @@ class ContactDetailScreen extends ConsumerStatefulWidget {
 
 class _ContactDetailScreenState extends ConsumerState<ContactDetailScreen> {
   final _notifService = NotificationService();
+  final _telephony = Telephony.instance;
   bool _startingSession = false;
 
   ContactModel? _resolveContact(List<ContactModel> contacts) {
@@ -85,8 +89,26 @@ class _ContactDetailScreenState extends ConsumerState<ContactDetailScreen> {
             }),
       );
 
+      // SMS invite — the universal fallback that works whether the
+      // contact has the app installed, has OneSignal configured, or
+      // neither. The link is the same `shareUrl` used by the push
+      // notification:
+      //   • If TapGuard is installed → Android intent filter opens
+      //     the app straight into LiveSessionScreen.
+      //   • If not → Firebase Hosting rewrite serves the
+      //     /session.html web fallback, which lets the contact view
+      //     the owner's live location and (optionally) share theirs
+      //     back. Either way the contact-shared session becomes
+      //     bidirectional.
+      if (c.phoneNumber.trim().isNotEmpty) {
+        unawaited(_sendSessionInviteSms(c, session));
+      }
+
       if (!mounted) return;
-      Navigator.of(context).pushReplacementNamed(AppRoutes.liveSession);
+      Navigator.of(context).pushReplacementNamed(
+        AppRoutes.liveSession,
+        arguments: {'sessionId': session.sessionId},
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -97,6 +119,57 @@ class _ContactDetailScreenState extends ConsumerState<ContactDetailScreen> {
       );
     } finally {
       if (mounted) setState(() => _startingSession = false);
+    }
+  }
+
+  /// Sends a short SMS with the live-session shareUrl. Designed to
+  /// be a no-op failure: permission denied, no SIM, bad number —
+  /// none of these should block the navigation. The push notification
+  /// is the primary channel; this is the catch-all that still works
+  /// when the contact has never installed TapGuard.
+  Future<void> _sendSessionInviteSms(
+    ContactModel c,
+    SessionModel session,
+  ) async {
+    debugPrint(
+      '[ContactDetail] SMS invite: contact=${c.name} '
+      'phone="${c.phoneNumber}" shareUrl=${session.shareUrl}',
+    );
+    if (c.phoneNumber.trim().isEmpty) {
+      debugPrint(
+        '[ContactDetail] SMS invite: skipping — contact has no phone '
+        'number on file',
+      );
+      return;
+    }
+    try {
+      final granted = await _telephony.requestSmsPermissions ?? false;
+      if (!granted) {
+        debugPrint(
+          '[ContactDetail] SMS invite: SEND_SMS permission denied — '
+          'skipping',
+        );
+        return;
+      }
+      final ownerName =
+          FirebaseAuth.instance.currentUser?.displayName ?? 'Your contact';
+      final message =
+          '$ownerName is sharing their live location with you on TapGuard. '
+          'Tap to view in real-time: ${session.shareUrl}';
+      await _telephony.sendSms(
+        to: c.phoneNumber,
+        message: message,
+      );
+      debugPrint(
+        '[ContactDetail] SMS invite: sendSms() returned for '
+        '${c.name} → ${c.phoneNumber} (note: on an emulator this '
+        'returns success but no actual SMS is transmitted — '
+        'test on a real device)',
+      );
+    } catch (e) {
+      // Non-fatal — push notification still covered the case where
+      // the contact has the app.
+      debugPrint('[ContactDetail] SMS invite failed (non-blocking): $e');
     }
   }
 
@@ -264,7 +337,7 @@ class _ContactDetailScreenState extends ConsumerState<ContactDetailScreen> {
     final ok = await ref.read(profileServiceProvider).removeTrustedContact(c.uid);
     if (!mounted) return;
     if (ok) {
-      Navigator.of(context).pop();
+      safePop(context);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -310,10 +383,39 @@ class _ContactDetailScreenState extends ConsumerState<ContactDetailScreen> {
   Widget build(BuildContext context) {
     final myUid = FirebaseAuth.instance.currentUser?.uid ?? '';
     final contactsAsync = ref.watch(userContactsProvider(myUid));
-    final contact = contactsAsync.maybeWhen(
+    // Resolve from the stream first (live last-seen, isActive, etc.),
+    // but fall back to widget.initialContact if it was supplied by
+    // the caller. Without that fallback the screen would briefly flash
+    // "Contact not found" during the first Firestore fetch — the
+    // previous behaviour that looked like a fully-black screen on a
+    // cold start because the light-grey Scaffold + 16-px spinner
+    // blends into the dark status bar and the screen never rebuilt
+    // quickly enough.
+    final streamContact = contactsAsync.maybeWhen(
       data: _resolveContact,
-      orElse: () => widget.initialContact,
+      orElse: () => null,
     );
+    final contact = streamContact ?? widget.initialContact;
+
+    // Loading state: we have nothing to show yet. Render the same
+    // Scaffold + AppBar + spinner so the layout doesn't pop in when
+    // the stream resolves.
+    if (contact == null && contactsAsync.isLoading) {
+      return Scaffold(
+        backgroundColor: const Color(0xFFF4F3F8),
+        appBar: AppBar(
+          backgroundColor: const Color(0xFFF4F3F8),
+          elevation: 0,
+          leading: _backButton(context),
+        ),
+        body: const Center(
+          child: CircularProgressIndicator(
+            color: AppColors.primary,
+            strokeWidth: 2.5,
+          ),
+        ),
+      );
+    }
 
     if (contact == null) {
       return Scaffold(
@@ -324,11 +426,38 @@ class _ContactDetailScreenState extends ConsumerState<ContactDetailScreen> {
           leading: _backButton(context),
         ),
         body: Center(
-          child: Text(
-            'Contact not found.',
-            style: TextStyle(
-              fontFamily: 'Poppins',
-              color: Colors.grey.shade600,
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.person_off_rounded,
+                  size: 48,
+                  color: Colors.grey.shade400,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Contact not found.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    color: Colors.grey.shade600,
+                  ),
+                ),
+                if (contactsAsync.hasError) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Couldn\'t load contacts. Pull to retry.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 12,
+                      color: Colors.grey.shade500,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ),
@@ -375,7 +504,7 @@ class _ContactDetailScreenState extends ConsumerState<ContactDetailScreen> {
   }
 
   Widget _backButton(BuildContext context) => GestureDetector(
-        onTap: () => Navigator.of(context).pop(),
+        onTap: () => safePop(context),
         child: Container(
           margin: const EdgeInsets.all(8),
           decoration: BoxDecoration(

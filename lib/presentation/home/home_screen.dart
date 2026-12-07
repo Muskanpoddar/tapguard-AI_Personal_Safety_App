@@ -15,6 +15,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:nfc_manager/nfc_manager.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/constants/app_strings.dart';
 import '../../core/utils/contact_extensions.dart';
 import '../../core/routes/app_routes.dart';
 import '../../data/models/contact_model.dart';
@@ -245,6 +246,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   ),
                   SliverToBoxAdapter(
                     child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                      child: _emergencyHelpCard(),
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: Padding(
                       padding: const EdgeInsets.fromLTRB(16, 20, 16, 10),
                       child: _contactsHeader(contactsAsync),
                     ),
@@ -301,10 +308,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   // ── "Someone shared a session with you" banner ───────────────────────────
-  // Shows when this user is the receiver of an active shared session
-  // (someone tapped "Share Live Location" from their contacts). Tap to
-  // open the live session — the screen auto-detects the receiver role
-  // and starts streaming this phone's GPS back.
+  // Shows when this user is the receiver of a contact-shared session.
+  // Renders two different copies:
+  //   • pending  → "X wants to share their location" + Accept button
+  //                (this is the contact-shared flow with the explicit
+  //                 accept gate that mirrors the QR-pairing pattern)
+  //   • active   → "X is sharing their live location" + chevron
+  //                (legacy / already-accepted session)
+  // Tap (or Accept) opens the live session — the screen auto-detects
+  // the receiver role, shows the accept gate if the session is still
+  // pending, and starts streaming this phone's GPS back on accept.
   Widget _sharedSessionBanner() {
     final async = ref.watch(sharedSessionsProvider);
     final sessions = async.maybeWhen(
@@ -313,12 +326,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     );
     if (sessions.isEmpty) return const SizedBox.shrink();
     final s = sessions.first;
+    final isPending = s.isPending;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       child: GestureDetector(
         onTap: () {
           HapticFeedback.mediumImpact();
-          Navigator.of(context).pushNamed(AppRoutes.liveSession);
+          // Pass the session id through so the receiver phone lands
+          // on exactly the right LiveSessionScreen — without this it
+          // auto-discovers from sharedSessions and can pick a stale
+          // active doc from a previous share.
+          Navigator.of(context).pushNamed(
+            AppRoutes.liveSession,
+            arguments: {'sessionId': s.sessionId},
+          );
         },
         child: Container(
           padding: const EdgeInsets.all(14),
@@ -346,8 +367,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   color: AppColors.primary,
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(
-                  Icons.location_on_rounded,
+                child: Icon(
+                  isPending
+                      ? Icons.share_location_rounded
+                      : Icons.location_on_rounded,
                   color: Colors.white,
                   size: 22,
                 ),
@@ -358,7 +381,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${s.ownerName} shared live location',
+                      isPending
+                          ? '${s.ownerName} wants to share their location'
+                          : '${s.ownerName} shared live location',
                       style: const TextStyle(
                         fontFamily: 'Poppins',
                         fontSize: 14,
@@ -368,7 +393,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Tap to view — you can share your location back',
+                      isPending
+                          ? 'Tap to accept — you\'ll see each other on the map'
+                          : 'Tap to view — you can share your location back',
                       style: TextStyle(
                         fontFamily: 'Poppins',
                         fontSize: 11,
@@ -378,11 +405,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   ],
                 ),
               ),
-              const Icon(
-                Icons.chevron_right_rounded,
-                color: AppColors.primary,
-                size: 22,
-              ),
+              if (isPending)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Text(
+                    'Accept',
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                )
+              else
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.primary,
+                  size: 22,
+                ),
             ],
           ),
         ),
@@ -595,42 +643,80 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       ),
     );
   // ── Quick actions ─────────────────────────────────────────────────────────
-  Widget _quickActions() => Row(
-    children: [
-      Expanded(
-        child: _actionCard(
-          icon: Icons.map_rounded,
-          bg: const Color(0xFFDBEAFE),
-          fg: const Color(0xFF2563EB),
-          title: 'Safety Map',
-          sub: 'Live view',
-          onTap: () => Navigator.of(context).pushNamed(AppRoutes.liveMap),
-        ),
-      ),
-      const SizedBox(width: 12),
-      Expanded(
-        child: _actionCard(
-          icon: Icons.security_rounded,
-          bg: const Color(0xFFDCFCE7),
-          fg: AppColors.success,
-          title: 'Safety Status',
-          sub: 'Check in',
-          onTap: () => Navigator.of(context).pushNamed(AppRoutes.safetyStatus),
-        ),
-      ),
-      const SizedBox(width: 12),
-      Expanded(
-        child: _actionCard(
-          icon: Icons.timer_rounded,
-          bg: const Color(0xFFFEF3C7),
-          fg: const Color(0xFFD97706),
-          title: 'Safe Timer',
-          sub: 'Coming home',
-          onTap: () => Navigator.of(context).pushNamed(AppRoutes.activeSession),
-        ),
-      ),
-    ],
-  );
+  // 4 tiles: Safety Map / Safety Status / Walk With Me / Fake Call.
+  // Using Wrap so the 4th tile drops to a second row when the screen
+  // is too narrow to fit 3 tiles comfortably. Each tile is fixed at
+  // 1/3 of the available width so all four visually match.
+  Widget _quickActions() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Width = (available - 2 gaps of 12) / 3 — same width as the
+        // original 3-tile Row so the new tile doesn't change the
+        // visual rhythm of the row above.
+        final tileWidth = (constraints.maxWidth - 24) / 3;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            SizedBox(
+              width: tileWidth,
+              child: _actionCard(
+                icon: Icons.map_rounded,
+                bg: const Color(0xFFDBEAFE),
+                fg: const Color(0xFF2563EB),
+                title: 'Safety Map',
+                sub: 'Live view',
+                onTap: () => Navigator.of(context).pushNamed(AppRoutes.liveMap),
+              ),
+            ),
+            SizedBox(
+              width: tileWidth,
+              child: _actionCard(
+                icon: Icons.security_rounded,
+                bg: const Color(0xFFDCFCE7),
+                fg: AppColors.success,
+                title: 'Safety Status',
+                sub: 'Check in',
+                onTap: () =>
+                    Navigator.of(context).pushNamed(AppRoutes.safetyStatus),
+              ),
+            ),
+            SizedBox(
+              width: tileWidth,
+              // Tier 1.1 — Safety Timer (renamed from Walk With Me).
+              // Tap launches the setup screen with Live Timer +
+              // Scheduled Check-in tabs.
+              child: _actionCard(
+                icon: Icons.timer_outlined,
+                bg: const Color(0xFFEDE7FF),
+                fg: AppColors.primary,
+                title: AppStrings.safetyTimer,
+                sub: 'Set a check-in',
+                onTap: () =>
+                    Navigator.of(context).pushNamed(AppRoutes.safetyTimer),
+              ),
+            ),
+            SizedBox(
+              width: tileWidth,
+              // Tier 1.3 — Fake Call escape tool. Routes to the
+              // setup screen where the user picks delay + caller
+              // name. The "scheduled" call is delivered via the
+              // FakeCallService singleton (see fake_call_service.dart).
+              child: _actionCard(
+                icon: Icons.call_rounded,
+                bg: const Color(0xFFFEF3C7),
+                fg: const Color(0xFFD97706),
+                title: 'Fake Call',
+                sub: 'Escape tool',
+                onTap: () =>
+                    Navigator.of(context).pushNamed(AppRoutes.fakeCallSetup),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
 
   Widget _actionCard({
     required IconData icon,
@@ -695,6 +781,109 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       ),
     ),
   );
+
+  // ── Emergency Help CTA card (Tier 1.A) ───────────────────────────────────
+  // Prominent gradient banner below the quick-actions Wrap. Drives users
+  // to the Emergency Services screen, which surfaces country-specific
+  // quick-dial helplines (112, 100, 911, etc.) and a live list of the
+  // nearest police stations / hospitals / pharmacies pulled from OSM
+  // Overpass. Tap routes to AppRoutes.emergencyServices.
+  Widget _emergencyHelpCard() {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.mediumImpact();
+        Navigator.of(context).pushNamed(AppRoutes.emergencyServices);
+      },
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [AppColors.sos, Color(0xFFFF6B5B)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.sos.withValues(alpha: 0.35),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.20),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.local_hospital_rounded,
+                color: Colors.white,
+                size: 26,
+              ),
+            ),
+            const SizedBox(width: 14),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'EMERGENCY HELP',
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                      letterSpacing: 1.4,
+                    ),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    'Nearest Help',
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    'Quick-dial helplines • Find nearest police / hospital',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 11,
+                      color: Colors.white,
+                      height: 1.3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.arrow_forward_rounded,
+                color: AppColors.sos,
+                size: 18,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   // ── Contacts header ───────────────────────────────────────────────────────
   Widget _contactsHeader(AsyncValue<List<ContactModel>> contactsAsync) {
@@ -824,7 +1013,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   Widget _contactTile(ContactModel c) => InkWell(
     onTap: () => Navigator.of(context).pushNamed(
       AppRoutes.contactDetail,
-      arguments: {'contactUid': c.uid},
+      // Pass the snapshot as `initialContact` so the detail screen
+      // can render immediately on cold start (before the Firestore
+      // stream resolves). Without this the screen briefly flashes
+      // "Contact not found" on first open, which the user reported
+      // as a fully-black screen.
+      arguments: {'contactUid': c.uid, 'contact': c},
     ),
     borderRadius: BorderRadius.circular(14),
     child: Container(

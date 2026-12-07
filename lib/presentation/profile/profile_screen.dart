@@ -1,5 +1,6 @@
 // lib/presentation/profile/profile_screen.dart
 import 'package:flutter/material.dart';
+import '../../core/navigation/safe_nav.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tapguard/core/constants/app_colors.dart';
@@ -341,7 +342,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       return;
     }
 
-    Navigator.of(context).pop();
+    safePop(context);
     _toast(AppStrings.profileUpdated, error: false);
   }
 
@@ -429,7 +430,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
         centerTitle: true,
         leading: GestureDetector(
-          onTap: () => Navigator.of(context).pop(),
+          onTap: () => safePop(context),
           child: const Icon(
             Icons.arrow_back_ios_new_rounded,
             size: 18,

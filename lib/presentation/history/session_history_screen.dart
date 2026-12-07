@@ -16,6 +16,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import '../../core/navigation/safe_nav.dart';
 
 import '../../core/constants/app_colors.dart';
 
@@ -82,7 +83,7 @@ class _SessionHistoryScreenState extends State<SessionHistoryScreen> {
     backgroundColor: const Color(0xFFF4F3F8),
     elevation: 0,
     leading: GestureDetector(
-      onTap: () => Navigator.of(context).pop(),
+      onTap: () => safePop(context),
       child: Container(
         margin: const EdgeInsets.all(8),
         decoration: BoxDecoration(

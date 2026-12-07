@@ -21,6 +21,7 @@ import '../../presentation/session/live_session_screen.dart';
 // Map
 import '../../presentation/map/live_map_screen.dart';
 // Contacts
+import '../../data/models/contact_model.dart';
 import '../../presentation/contacts/contact_detail_screen.dart';
 import '../../presentation/contacts/contacts_screen.dart';
 // SOS
@@ -38,6 +39,14 @@ import '../../presentation/profile/profile_screen.dart';
 import '../../presentation/privacy/privacy_permissions_screen.dart';
 // Settings
 import '../../presentation/settings/settings_screen.dart';
+// Safety Timer (Tier 1 — Live Timer + Scheduled Check-in)
+import '../../presentation/safety_timer/safety_timer_setup_screen.dart';
+import '../../presentation/safety_timer/safety_timer_active_screen.dart';
+// Fake Call (Tier 1.3)  ← NEW
+import '../../presentation/fake_call/fake_call_screen.dart';
+import '../../presentation/fake_call/fake_call_setup_screen.dart';
+// Emergency Help (Tier 1.A)  ← NEW
+import '../../presentation/emergency_services/emergency_services_screen.dart';
 
 class AppRoutes {
   static const String splash         = '/';
@@ -61,6 +70,17 @@ class AppRoutes {
   static const String profile        = '/profile';
   static const String privacy        = '/privacy';
   static const String settings       = '/settings';
+  // Safety Timer (Tier 1 — Live Timer + Scheduled Check-in).
+  // Same shape as the previous walkWithMe / walkActive routes;
+  // the active screen accepts the same arguments so fall-mode
+  // dispatch can route here directly.
+  static const String safetyTimer       = '/safety-timer';
+  static const String safetyTimerActive = '/safety-timer/active';
+  // Fake Call (Tier 1.3)  ← NEW
+  static const String fakeCallSetup  = '/fake-call-setup';
+  static const String fakeCall       = '/fake-call';
+  // Emergency Help (Tier 1.A)  ← NEW
+  static const String emergencyServices = '/emergency-help';
 
   static Route<dynamic> onGenerateRoute(RouteSettings routeSettings) {
     switch (routeSettings.name) {
@@ -97,10 +117,20 @@ class AppRoutes {
         return _slide(const ActiveSessionScreen(), routeSettings);
 
       case liveSession:
-        return _slide(const LiveSessionScreen(), routeSettings);
+        final args = routeSettings.arguments as Map<String, dynamic>? ?? {};
+        final sessionId = args['sessionId'] as String? ?? '';
+        return _slide(
+          LiveSessionScreen(sessionId: sessionId),
+          routeSettings,
+        );
 
       case liveMap:
-        return _slide(const LiveMapScreen(), routeSettings);
+        final args = routeSettings.arguments as Map<String, dynamic>? ?? {};
+        final sessionId = args['sessionId'] as String? ?? '';
+        return _slide(
+          LiveMapScreen(sessionId: sessionId),
+          routeSettings,
+        );
 
       case contacts:
         return _slide(const ContactsScreen(), routeSettings);
@@ -108,8 +138,12 @@ class AppRoutes {
       case contactDetail:
         final args = routeSettings.arguments as Map<String, dynamic>? ?? {};
         final uid = args['contactUid'] as String? ?? '';
+        // The caller may pre-fill the contact so the detail screen
+        // doesn't briefly flash "Contact not found" before the
+        // Firestore stream resolves.
+        final initial = args['contact'] as ContactModel?;
         return _slide(
-          ContactDetailScreen(contactUid: uid),
+          ContactDetailScreen(contactUid: uid, initialContact: initial),
           routeSettings,
         );
 
@@ -136,6 +170,40 @@ class AppRoutes {
 
       case settings:
         return _slide(const SettingsScreen(), routeSettings);
+
+      case safetyTimer:
+        return _slide(const SafetyTimerSetupScreen(), routeSettings);
+
+      case safetyTimerActive:
+        final args = routeSettings.arguments as Map<String, dynamic>? ?? {};
+        final sessionId = args['sessionId'] as String? ?? '';
+        final isFallAlert = args['isFallAlert'] == true;
+        return _slide(
+          SafetyTimerActiveScreen(
+            sessionId: sessionId,
+            isFallAlert: isFallAlert,
+          ),
+          routeSettings,
+        );
+
+      case fakeCallSetup:
+        return _slide(const FakeCallSetupScreen(), routeSettings);
+
+      case fakeCall:
+        // The FakeCallService pushes the screen with the
+        // configured caller name. Fall back to "Mom" so a deep
+        // link (or a stale push) still renders something readable.
+        final args = routeSettings.arguments as Map<String, dynamic>? ?? {};
+        final callerName = args['callerName'] as String? ?? 'Mom';
+        return _slide(
+          FakeCallScreen(callerName: callerName),
+          routeSettings,
+        );
+
+      case emergencyServices:
+        // Tier 1.A — Emergency Help. Quick-dial helplines + nearest
+        // police / hospital / pharmacy lookup.
+        return _slide(const EmergencyServicesScreen(), routeSettings);
 
       default:
         return _slide(

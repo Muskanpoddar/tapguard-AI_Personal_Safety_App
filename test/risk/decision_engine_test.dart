@@ -130,5 +130,37 @@ void main() {
         reason: 'violent flags should raise the overall score',
       );
     });
+
+    // Phase 7 — even a perfect 1.0 keyword hit cannot reach the
+    // SOS threshold through the weighted engine alone: keyword
+    // weight is only 0.15, so 1.0 × 0.15 ≤ 0.15, and the rest of
+    // the engine needs to contribute the rest. The direct-fire SOS
+    // bypass lives OUTSIDE the engine, in
+    // `RiskDetectionService._onKeyword`. This test pins that
+    // contract so a future refactor doesn't accidentally move the
+    // bypass into `decide()`.
+    test('keyword confidence 0.95 alone does NOT reach SOS level',
+        () async {
+      final engine = DecisionEngine();
+      final features = RiskFeatures.neutral.copyWith(keywordHit: 0.95);
+      final result = await engine.decide(
+        features: features,
+        motion: null,
+        keywordConfidence: 0.95,
+        location: null,
+      );
+      expect(result.level, isNot(RiskLevel.high),
+          reason: 'weighted engine cannot fire SOS on a single '
+              'keyword hit — bypass lives in the service layer');
+      expect(result.keywordScore, closeTo(0.95, 0.001));
+      // Sanity: the keyword weight (0.15) caps the keyword
+      // contribution at 0.15 — and the score must therefore stay
+      // well below the 0.70 SOS threshold even with perfect
+      // inputs from every other (non-keyword) signal still being
+      // neutral. This pins the bypass-must-live-outside-engine
+      // contract numerically.
+      expect(result.score, lessThan(0.70),
+          reason: 'score must stay below the SOS threshold');
+    });
   });
 }

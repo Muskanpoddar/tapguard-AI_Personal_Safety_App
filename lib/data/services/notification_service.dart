@@ -54,8 +54,41 @@ class NotificationService {
     );
   }
 
-  final _db = FirebaseFirestore.instance;
-  final _auth = FirebaseAuth.instance;
+  // Set to `true` the first time a OneSignal REST call returns 401.
+  // All subsequent `sendNotificationToUser` calls short-circuit and
+  // return `false` immediately, so the contact doesn't get a 401 in
+  // their logcat for every Save/Start/Walk action. Reset this flag
+  // after rotating `ONESIGNAL_REST_API_KEY` in `.env`.
+  static bool _restAuthBroken = false;
+
+  // Cached diagnostic — printed once when the first 401 fires so the
+  // developer doesn't have to dig through docs to find out which
+  // dashboard value OneSignal needs.
+  static String? _restAuthDiagnostic;
+
+  /// Exposed for unit tests + the Profile screen (which shows a
+  /// "Push notifications unavailable — see console" banner once
+  /// this is true).
+  static bool get isRestAuthBroken => _restAuthBroken;
+  static String? get restAuthDiagnostic => _restAuthDiagnostic;
+
+  /// Hot-reload + dev helper: clear the broken flag after rotating
+  /// `ONESIGNAL_REST_API_KEY` so the next push attempt actually fires.
+  @visibleForTesting
+  static void resetRestAuthForTesting() {
+    _restAuthBroken = false;
+    _restAuthDiagnostic = null;
+  }
+
+  // Lazy: avoids triggering `FirebaseFirestore.instance` /
+  // `FirebaseAuth.instance` at construction time. Useful for
+  // unit tests that exercise services which depend on this
+  // singleton before `Firebase.initializeApp()` has run -- the
+  // constructor no longer throws, so dependency injection in
+  // tests doesn't have to dodge a "no Firebase App" exception
+  // just to instantiate.
+  FirebaseFirestore get _db => FirebaseFirestore.instance;
+  FirebaseAuth get _auth => FirebaseAuth.instance;
 
   // ── Initialize — call once in main.dart ──────────────────────────────────
   // Sets up every trigger that should re-save the OneSignal player
@@ -155,13 +188,20 @@ class NotificationService {
   ) async {
     final navigator = rootNavigatorKey.currentState;
     if (navigator == null) {
-      // Navigator not mounted yet — try again on next frame. This can
-      // happen on cold-start from a notification tap.
+      // Navigator not mounted yet — try again on next frame. Capped
+      // retries so a stuck cold-start never spins forever.
+      _navRetryDepth++;
+      if (_navRetryDepth > 20) {
+        debugPrint('[Notif] click: navigator never ready — dropping');
+        _navRetryDepth = 0;
+        return;
+      }
       await Future<void>.delayed(const Duration(milliseconds: 250));
       return _navigateForNotification(type, sessionId);
     }
+    _navRetryDepth = 0;
 
-    // Wait briefly for auth to settle on cold-start.
+    // Wait briefly for auth to settle on cold-start (max 5 s).
     for (var i = 0; i < 20; i++) {
       if (_auth.currentUser != null) break;
       await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -173,13 +213,24 @@ class NotificationService {
 
     switch (type) {
       case 'session_invite':
-        // The LiveSessionScreen auto-discovers the session from the
-        // user's `sharedSessions` subcollection, so we don't need to
-        // pass the sessionId as an argument.
-        navigator.pushNamed(AppRoutes.liveSession);
+        // Bind directly to the session id from the notification —
+        // LiveSessionScreen now reads it from route arguments, which
+        // is the only reliable way for the receiver phone to land
+        // on the right session (auto-discovery from sharedSessions
+        // can pick a stale active doc from a previous share).
+        navigator.pushNamed(
+          AppRoutes.liveSession,
+          arguments: {'sessionId': ?sessionId},
+        );
         break;
       case 'timer_ended':
-        navigator.pushNamed(AppRoutes.liveMap);
+        // Same pattern — bind to the specific session whose timer
+        // ended, not whatever active session this device happens
+        // to know about.
+        navigator.pushNamed(
+          AppRoutes.liveMap,
+          arguments: {'sessionId': ?sessionId},
+        );
         break;
       case 'user_safe':
       case 'session_ended':
@@ -188,10 +239,48 @@ class NotificationService {
           (route) => route.isFirst,
         );
         break;
+      case 'walk_started':
+        // Walk With Me invite — opens the live map so the recipient
+        // can follow the owner's walk and see the ETA timer.
+        navigator.pushNamed(
+          AppRoutes.liveMap,
+          arguments: {'sessionId': ?sessionId},
+        );
+        break;
+      case 'walk_safe':
+        // Walk completed without incident — sends recipient to home.
+        navigator.pushNamedAndRemoveUntil(
+          AppRoutes.home,
+          (route) => route.isFirst,
+        );
+        break;
+      case 'walk_expired':
+        // Walk timer expired without confirmation — the walk has
+        // already auto-dispatched SOS, so the recipient lands on the
+        // map showing the owner's last-known location.
+        navigator.pushNamed(
+          AppRoutes.liveMap,
+          arguments: {'sessionId': ?sessionId},
+        );
+        break;
+      case 'scheduled_checkin_ping':
+        // Local notification fired by the user's own Safety Timer
+        // at the user-picked future time. Tap opens the active
+        // screen in prompt mode so the user can confirm safe or
+        // let the grace window fire SOS.
+        navigator.pushNamed(
+          AppRoutes.safetyTimerActive,
+          arguments: {'sessionId': ?sessionId},
+        );
+        break;
       default:
         debugPrint('[Notif] click: unknown type "$type" — no-op');
     }
   }
+
+  // Bounded retry counter so a stuck cold-start doesn't infinite-loop
+  // in `_navigateForNotification`. Reset on success.
+  int _navRetryDepth = 0;
 
   // ── Save player ID to Firestore ───────────────────────────────────────────
   Future<void> _saveCurrentPlayerId() async {
@@ -249,6 +338,23 @@ class NotificationService {
     return null;
   }
 
+  // Memo of the most-recent successfully-saved player ID + uid pair.
+  // OneSignal's pushSubscription observer fires on every subscription
+  // *state* change, not just on actual ID rotation — the SDK churns
+  // state on app foreground, permission flips, and lifecycle events.
+  // Without this guard we'd write the same `set(merge: true)` to
+  // Firestore 4-8× per minute, which on the previous device was
+  // visible as a stream of warning logs and correlated with the
+  // 6 s OneSignal-ANR crashes (concurrent set() calls contending on
+  // the same document path and holding the platform main thread).
+  String? _lastSavedPlayerId;
+  String? _lastSavedPlayerIdForUid;
+
+  /// In-flight save Future — used to coalesce parallel calls. If
+  /// `addObserver` fires three times in 50 ms, only one Firestore
+  /// write is dispatched; the rest await the same Future.
+  Future<void>? _saveInFlight;
+
   Future<void> _savePlayerId(String playerId) async {
     final uid = _auth.currentUser?.uid;
     if (uid == null) {
@@ -256,25 +362,50 @@ class NotificationService {
       return;
     }
 
-    // Retry once after a short delay if Firestore is unreachable
-    // (DNS glitch, cold start, etc.). Most calls succeed on the
-    // first try; the retry handles the flaky-network case.
-    for (var attempt = 1; attempt <= 2; attempt++) {
-      try {
-        await _db.collection('users').doc(uid).set({
-          'oneSignalPlayerId': playerId,
-          // Alias so any caller looking for `fcmToken` finds the
-          // push target too. Same string in both fields.
-          'fcmToken': playerId,
-          'playerIdUpdatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-        debugPrint('OneSignal player ID saved: $playerId (uid=$uid)');
-        return;
-      } catch (e) {
-        debugPrint('[Notif] save attempt $attempt failed: $e');
-        if (attempt == 2) rethrow;
-        await Future.delayed(const Duration(seconds: 2));
+    // Idempotency: bail out before even touching Firestore if the
+    // exact same ID was already saved for this uid. Cheap O(1) check,
+    // eliminates >90 % of redundant writes during the app's first
+    // few minutes where OneSignal fires observers liberally.
+    if (_lastSavedPlayerId == playerId &&
+        _lastSavedPlayerIdForUid == uid) {
+      return;
+    }
+
+    // Coalesce concurrent invocations: if a save is already running,
+    // wait for it instead of issuing a duplicate write.
+    final existing = _saveInFlight;
+    if (existing != null) {
+      return existing;
+    }
+    final completer = Future<void>(() async {
+      // Retry once after a short delay if Firestore is unreachable
+      // (DNS glitch, cold start, etc.). Most calls succeed on the
+      // first try; the retry handles the flaky-network case.
+      for (var attempt = 1; attempt <= 2; attempt++) {
+        try {
+          await _db.collection('users').doc(uid).set({
+            'oneSignalPlayerId': playerId,
+            // Alias so any caller looking for `fcmToken` finds the
+            // push target too. Same string in both fields.
+            'fcmToken': playerId,
+            'playerIdUpdatedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+          debugPrint('OneSignal player ID saved: $playerId (uid=$uid)');
+          _lastSavedPlayerId = playerId;
+          _lastSavedPlayerIdForUid = uid;
+          return;
+        } catch (e) {
+          debugPrint('[Notif] save attempt $attempt failed: $e');
+          if (attempt == 2) rethrow;
+          await Future.delayed(const Duration(seconds: 2));
+        }
       }
+    });
+    _saveInFlight = completer;
+    try {
+      await completer;
+    } finally {
+      _saveInFlight = null;
     }
   }
 
@@ -302,6 +433,13 @@ class NotificationService {
     }
 
     try {
+      // 0. Short-circuit if a previous call already established the
+      //    REST API key is invalid. Stops the 401 from spamming the
+      //    log every time the user taps Share/Start Session/Walk.
+      if (_restAuthBroken) {
+        return false;
+      }
+
       // 1. Get target user's OneSignal player ID from Firestore
       final userDoc = await _db.collection('users').doc(targetUid).get();
       if (!userDoc.exists) return false;
@@ -315,11 +453,16 @@ class NotificationService {
       // 2. Send via OneSignal REST API
       final data = {'type': type, ...?extraData};
 
+      // Use the `Key` auth scheme with the REST API Key — works on
+      // every OneSignal plan (free / Pro / Enterprise), no User
+      // Auth Key needed. `Basic` is the alternative header scheme
+      // for the newer User Auth Key (long base64); we keep the
+      // variable name `ONESIGNAL_REST_API_KEY` for .env parity.
       final response = await http.post(
         Uri.parse('https://onesignal.com/api/v1/notifications'),
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': 'Basic $_restApiKey',
+          'Authorization': 'Key $_restApiKey',
         },
         body: jsonEncode({
           'app_id': _appId,
@@ -339,10 +482,35 @@ class NotificationService {
       if (response.statusCode == 200) {
         debugPrint('Notification sent to $targetUid ✅');
         return true;
-      } else {
-        debugPrint('Failed: ${response.statusCode} — ${response.body}');
+      }
+
+      // Branch on the status code. 401/403 are auth failures that
+      // won't be fixed by retrying — flip the global short-circuit
+      // flag and emit one consolidated diagnostic. Other failures
+      // (4xx/5xx, timeouts) still get logged normally so we can
+      // diagnose them later.
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        _restAuthBroken = true;
+        _restAuthDiagnostic =
+            'ONESIGNAL REST API KEY REJECTED ($_appId)\n\n'
+            'The value in .env (ONESIGNAL_REST_API_KEY) is being\n'
+            'rejected by OneSignal via "Authorization: Key ..."\n'
+            'auth. Most likely cause: the key was rotated on the\n'
+            'OneSignal dashboard, or a different app\'s key was\n'
+            'copied by mistake.\n\n'
+            'Fix: open https://dashboard.onesignal.com → select\n'
+            'the TapGuard app (App ID $_appId) → Settings →\n'
+            'Keys & IDs → copy the REST API Key (the UUID below\n'
+            'App ID) and paste it into ONESIGNAL_REST_API_KEY\n'
+            'in .env.\n\n'
+            'Until then all push alerts are disabled — SMS is used\n'
+            'as the fallback delivery channel.';
+        debugPrint('[Notif] ⚠ $_restAuthDiagnostic');
         return false;
       }
+
+      debugPrint('Failed: ${response.statusCode} — ${response.body}');
+      return false;
     } catch (e) {
       debugPrint('Error sending notification: $e');
       return false;
@@ -446,21 +614,97 @@ class NotificationService {
     }
   }
 
+  // ── Walk With Me notifications ────────────────────────────────────────────
+  /// Sent to a single contact (the chosen recipient) when a walk
+  /// starts. The contact receives the live-tracking push and the
+  /// optional short note ("walking from library, ETA 5 min").
+  Future<bool> notifyWalkStarted({
+    required String targetUid,
+    required String ownerName,
+    required String sessionId,
+    String? note,
+  }) async {
+    final body = note != null && note.isNotEmpty
+        ? '$ownerName is walking. $note'
+        : '$ownerName is on a Walk With Me — see their live location.';
+    return sendNotificationToUser(
+      targetUid: targetUid,
+      title: '🚶 $ownerName started a walk',
+      body: body,
+      type: 'walk_started',
+      extraData: {
+        'sessionId': sessionId,
+        'ownerUid': _auth.currentUser?.uid ?? '',
+        'ownerName': ownerName,
+        'walkNote': ?note,
+      },
+    );
+  }
+
+  /// Sent when the user confirms they arrived safely before the
+  /// timer expired.
+  Future<bool> notifyWalkSafe({
+    required String targetUid,
+    required String ownerName,
+    required String sessionId,
+  }) {
+    return sendNotificationToUser(
+      targetUid: targetUid,
+      title: '✅ $ownerName arrived safely',
+      body: '$ownerName confirmed they are safe. Walk complete.',
+      type: 'walk_safe',
+      extraData: {
+        'sessionId': sessionId,
+        'ownerName': ownerName,
+      },
+    );
+  }
+
+  /// Sent when the walk timer expired without "I arrived safely"
+  /// confirmation. SOS has already been auto-dispatched; this push
+  /// is so the recipient's screen lights up with the live map.
+  Future<bool> notifyWalkExpired({
+    required String targetUid,
+    required String ownerName,
+    required String sessionId,
+  }) {
+    return sendNotificationToUser(
+      targetUid: targetUid,
+      title: '⚠️ $ownerName missed their check-in',
+      body:
+          '$ownerName\'s walk timer expired. SOS is being dispatched — tap to view their live location.',
+      type: 'walk_expired',
+      extraData: {
+        'sessionId': sessionId,
+        'ownerUid': _auth.currentUser?.uid ?? '',
+        'ownerName': ownerName,
+      },
+    );
+  }
+
   // ── Vibration patterns ────────────────────────────────────────────────────
   Future<void> _vibrateForType(String type) async {
     if (!await Vibration.hasVibrator()) return;
     switch (type) {
       case 'timer_ended':
+      case 'walk_expired':
+        // Walk-expiry is "the timer went off" — same SOS-grade
+        // triple-burst as timer_ended.
         Vibration.vibrate(
           pattern: [0, 800, 200, 800, 200, 800],
           intensities: [0, 255, 0, 255, 0, 255],
         );
         break;
       case 'user_safe':
+      case 'walk_safe':
         Vibration.vibrate(duration: 300);
         break;
       case 'session_ended':
         Vibration.vibrate(pattern: [0, 300, 150, 300]);
+        break;
+      case 'walk_started':
+        // Gentle confirm double-buzz when a new walk starts.
+        Vibration.vibrate(pattern: [0, 200, 100, 200]);
         break;
       default:
         Vibration.vibrate(duration: 200);

@@ -14,6 +14,12 @@ class TrainingSource {
   static const String shakeSos = 'shake_sos';
   static const String audioAlarm = 'audio_alarm';
   static const String manualTest = 'manual_test';
+  // Tier 1.2 — Discreet additional trigger (volume combo).
+  // Captured when the user fires SOS via the volume-down 5-press
+  // pattern; helps the future retraining set distinguish
+  // "deliberate one-handed trigger" from accelerometer-driven
+  // shake events.
+  static const String discreetSos = 'discreet_sos';
 
   static const Set<String> all = {
     iAmSafe,
@@ -21,6 +27,7 @@ class TrainingSource {
     shakeSos,
     audioAlarm,
     manualTest,
+    discreetSos,
   };
 }
 

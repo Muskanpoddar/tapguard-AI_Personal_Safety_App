@@ -1,19 +1,23 @@
 // lib/data/services/risk/context_collector.dart
 //
-// Phase 1 — Provides low-frequency context used by the risk model:
+// Phase 1 -- Provides low-frequency context used by the risk model:
 //   * time of day (cyclical)
 //   * day of week
 //   * battery level
 //   * charging state
-//   * network type (WiFi / cellular / none)
+//   * network type (WiFi / cellular / online)
 //
-// Refreshes once per second to keep the feature vector in sync with
-// the motion + location streams.
+// Connectivity used to be polled once per second via
+// `Connectivity().checkConnectivity()`. As of the offline-SOS
+// rework that signal is owned by [ConnectivityService] (a
+// stream-driven singleton); this collector now reads from its
+// cached flags. Battery + time still poll because there's no
+// equivalent streaming source for those.
 
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:battery_plus/battery_plus.dart';
-import 'package:connectivity_plus/connectivity_plus.dart';
+import '../connectivity_service.dart';
 
 class ContextSnapshot {
   final DateTime at;
@@ -30,7 +34,7 @@ class ContextSnapshot {
   final double batteryLevel; // 0..1
   final bool isCharging;
 
-  // Network
+  // Network (cached from ConnectivityService)
   final bool isOnline;
   final bool isOnWifi;
   final bool isOnCellular;
@@ -56,10 +60,13 @@ class ContextSnapshot {
 }
 
 class ContextCollector {
-  ContextCollector();
+  /// Inject [connectivity] for tests; production builds construct
+  /// the default service which delegates to `connectivity_plus`.
+  ContextCollector({ConnectivityService? connectivity})
+      : _connectivity = connectivity ?? ConnectivityService();
 
   final Battery _battery = Battery();
-  final Connectivity _connectivity = Connectivity();
+  final ConnectivityService _connectivity;
 
   ContextSnapshot _last = _neutral();
   Timer? _timer;
@@ -73,6 +80,11 @@ class ContextCollector {
   Future<void> start({Duration interval = const Duration(seconds: 1)}) async {
     if (_running) return;
     _running = true;
+    // Ensure the connectivity service has read its initial state
+    // before we publish our first snapshot -- otherwise the first
+    // frame would claim `isOnline: true` (the neutral default)
+    // even when the device is in airplane mode.
+    await _connectivity.initialize();
     await _refresh();
     _timer = Timer.periodic(interval, (_) => _refresh());
   }
@@ -92,14 +104,10 @@ class ContextCollector {
     try {
       final batt = await _battery.batteryLevel;
       final state = await _battery.batteryState;
-      final conn = await _connectivity.checkConnectivity();
-      final isOnline = !conn.contains(ConnectivityResult.none);
-      final isOnWifi = conn.contains(ConnectivityResult.wifi);
-      final isOnCellular = conn.contains(ConnectivityResult.mobile);
 
       final now = DateTime.now();
       final hour = now.hour + now.minute / 60.0;
-      final dow = now.weekday; // 1..7 (Mon..Sun) — convert to 0..6
+      final dow = now.weekday; // 1..7 (Mon..Sun) -- convert to 0..6
       final dow0 = dow == 7 ? 0 : dow;
 
       _last = ContextSnapshot(
@@ -112,9 +120,9 @@ class ContextCollector {
         isCharging: state == BatteryState.charging ||
             state == BatteryState.full ||
             state == BatteryState.connectedNotCharging,
-        isOnline: isOnline,
-        isOnWifi: isOnWifi,
-        isOnCellular: isOnCellular,
+        isOnline: _connectivity.isOnline,
+        isOnWifi: _connectivity.isOnWifi,
+        isOnCellular: _connectivity.isOnCellular,
       );
     } catch (e) {
       // If battery/connectivity calls fail, keep the previous snapshot.

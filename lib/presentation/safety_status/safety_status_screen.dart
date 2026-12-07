@@ -20,13 +20,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../core/navigation/safe_nav.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/routes/app_routes.dart';
 import '../../data/services/risk_detection_service.dart';
 import 'widgets/contributing_factors_widget.dart';
+import 'widgets/live_keyword_scores_widget.dart';
 import 'widgets/personalization_status_chip.dart';
+import 'widgets/voice_listening_indicator.dart';
 
 class SafetyStatusScreen extends StatefulWidget {
   const SafetyStatusScreen({super.key});
@@ -52,6 +55,7 @@ class _SafetyStatusScreenState extends State<SafetyStatusScreen>
   int _learningThreshold = 25;
   bool _baselineReady = false;
   bool _usedModel = false;
+  bool _voiceTriggerEnabled = false;
 
   late AnimationController _pulseCtrl;
   late Animation<double> _pulseScale;
@@ -67,6 +71,15 @@ class _SafetyStatusScreenState extends State<SafetyStatusScreen>
       parent: _pulseCtrl,
       curve: Curves.easeInOut,
     ).drive(Tween(begin: 1.0, end: 1.05));
+    // Hydrate the voice-trigger flag from prefs so the indicator
+    // appears immediately on first build, without waiting for a
+    // round-trip through startMonitoring().
+    _risk.loadPreferences().then((prefs) {
+      if (!mounted) return;
+      setState(() {
+        _voiceTriggerEnabled = prefs['voiceTriggerEnabled'] == true;
+      });
+    });
     _risk.startMonitoring();
     _loadLocation();
     _listenRisk();
@@ -108,9 +121,21 @@ class _SafetyStatusScreenState extends State<SafetyStatusScreen>
 
   @override
   void dispose() {
-    _pulseCtrl.dispose();
+    // Order matters — stop the subscription BEFORE the controller and
+    // the risk engine. If we tear those down first the listener can
+    // fire on a half-disposed tree and trip Flutter's "setState after
+    // dispose" assertion (which paints a black/red overlay on debug
+    // builds and can wedge the screen on release).
     _riskSub?.cancel();
-    _risk.stopMonitoring();
+    _riskSub = null;
+    _pulseCtrl.dispose();
+    try {
+      _risk.stopMonitoring();
+    } catch (_) {
+      // Non-fatal: stopMonitoring() can race a GPS tick that holds
+      // the geolocator platform channel; surface as a console log
+      // rather than letting it bubble through Flutter's disposal path.
+    }
     super.dispose();
   }
 
@@ -164,7 +189,7 @@ class _SafetyStatusScreenState extends State<SafetyStatusScreen>
         backgroundColor: const Color(0xFFF4F3F8),
         elevation: 0,
         leading: GestureDetector(
-          onTap: () => Navigator.of(context).pop(),
+          onTap: () => safePop(context),
           child: Container(
             margin: const EdgeInsets.all(8),
             decoration: BoxDecoration(
@@ -196,6 +221,14 @@ class _SafetyStatusScreenState extends State<SafetyStatusScreen>
         ),
         centerTitle: true,
         actions: [
+          // Phase 7 — pulsing red "LISTENING" chip when voice
+          // trigger is opted in. Always rendered (when enabled) so
+          // the user can see at a glance whether the mic is open.
+          if (_voiceTriggerEnabled)
+            const Padding(
+              padding: EdgeInsets.only(right: 6),
+              child: Center(child: VoiceListeningIndicator()),
+            ),
           if (_latest != null)
             Padding(
               padding: const EdgeInsets.only(right: 12),
@@ -219,6 +252,13 @@ class _SafetyStatusScreenState extends State<SafetyStatusScreen>
               const SizedBox(height: 16),
               if (_latest != null) ...[
                 ContributingFactorsWidget(result: _latest!),
+                const SizedBox(height: 16),
+              ],
+              // Phase 7 — live keyword probability readout. Only
+              // rendered when the user has voice trigger on so
+              // the screen doesn't show an empty widget otherwise.
+              if (_voiceTriggerEnabled) ...[
+                LiveKeywordScoresWidget(risk: _risk),
                 const SizedBox(height: 16),
               ],
               _buildLocationCard(),

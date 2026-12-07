@@ -16,6 +16,7 @@
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import '../../core/navigation/safe_nav.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/constants/app_colors.dart';
@@ -83,7 +84,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
         backgroundColor: const Color(0xFFF4F3F8),
         elevation: 0,
         leading: GestureDetector(
-          onTap: () => Navigator.of(context).pop(),
+          onTap: () => safePop(context),
           child: Container(
             margin: const EdgeInsets.all(8),
             decoration: BoxDecoration(
@@ -828,7 +829,10 @@ class _ContactRow extends StatelessWidget {
     return InkWell(
       onTap: () => Navigator.of(context).pushNamed(
         AppRoutes.contactDetail,
-        arguments: {'contactUid': contact.uid},
+        // Pass the snapshot so the detail screen renders immediately
+        // on cold start (the Firestore stream can take a beat to
+        // resolve on the first navigation).
+        arguments: {'contactUid': contact.uid, 'contact': contact},
       ),
       borderRadius: BorderRadius.circular(16),
       child: Container(

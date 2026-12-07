@@ -15,6 +15,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import '../../core/navigation/safe_nav.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -23,7 +24,14 @@ import '../../core/routes/app_routes.dart';
 import '../../data/services/session_service.dart';
 
 class LiveMapScreen extends StatefulWidget {
-  const LiveMapScreen({super.key});
+  const LiveMapScreen({super.key, this.sessionId = ''});
+
+  /// Optional session id passed via route arguments (timer-ended
+  /// notification, deep links). When non-empty the screen binds
+  /// directly to that session instead of scanning for whichever
+  /// active session this device knows about — which previously
+  /// surfaced the wrong session on the receiver phone.
+  final String sessionId;
 
   @override
   State<LiveMapScreen> createState() => _LiveMapScreenState();
@@ -77,14 +85,25 @@ class _LiveMapScreenState extends State<LiveMapScreen>
   Future<void> _loadSession() async {
     if (!mounted) return;
 
-    final active = _session.activeSession;
+    // 1. Route argument wins — when the timer-ended notification
+    //    (or any future deep link) tells us exactly which session to
+    //    open, bind to it directly. Without this the screen would
+    //    render whatever active session this device knows about,
+    //    which on the receiver side is the *wrong* session.
+    if (widget.sessionId.isNotEmpty) {
+      _sessionId = widget.sessionId;
+    } else {
+      final active = _session.activeSession;
 
-    if (active != null) {
-      _sessionId = active.sessionId;
-      _ownerName = active.ownerName;
-      _ownerLoc = LatLng(active.ownerLat, active.ownerLng);
-      final myUid = _auth.currentUser?.uid;
-      _amOwner = myUid == null || myUid == active.ownerUid;
+      if (active != null) {
+        _sessionId = active.sessionId;
+        _ownerName = active.ownerName;
+        _ownerLoc = LatLng(active.ownerLat, active.ownerLng);
+        final myUid = _auth.currentUser?.uid;
+        // Same null-uid guard as LiveSessionScreen — don't label
+        // an unauthenticated receiver as owner.
+        _amOwner = myUid != null && myUid == active.ownerUid;
+      }
     }
 
     if (_sessionId.isEmpty) {
@@ -154,22 +173,24 @@ class _LiveMapScreenState extends State<LiveMapScreen>
     if (_sessionId.isNotEmpty && mounted) {
       try {
         final snap = await _db.collection('sessions').doc(_sessionId).get();
-        if (!mounted || !snap.exists) return;
-        final d = snap.data()!;
+        if (!mounted) return;
+        // Defensive: exists doesn't guarantee non-null data.
+        final data = snap.data();
+        if (data == null) return;
         setState(() {
-          final lat = d['ownerLat'] as double?;
-          final lng = d['ownerLng'] as double?;
+          final lat = data['ownerLat'] as double?;
+          final lng = data['ownerLng'] as double?;
           if (lat != null && lng != null) {
             _ownerLoc = LatLng(lat, lng);
           }
-          _ownerName = d['ownerName'] as String? ?? _ownerName;
-          if (d['receiverLat'] != null && d['receiverLng'] != null) {
+          _ownerName = data['ownerName'] as String? ?? _ownerName;
+          if (data['receiverLat'] != null && data['receiverLng'] != null) {
             _receiverLoc = LatLng(
-              d['receiverLat'] as double,
-              d['receiverLng'] as double,
+              data['receiverLat'] as double,
+              data['receiverLng'] as double,
             );
-            _receiverName = d['receiverName'] as String? ?? 'Contact';
-            _receiverJoined = d['receiverJoined'] == true;
+            _receiverName = data['receiverName'] as String? ?? 'Contact';
+            _receiverJoined = data['receiverJoined'] == true;
           }
         });
       } catch (e) {
@@ -409,7 +430,7 @@ class _LiveMapScreenState extends State<LiveMapScreen>
         backgroundColor: const Color(0xFFF4F3F8),
         elevation: 0,
         leading: GestureDetector(
-          onTap: () => Navigator.of(context).pop(),
+          onTap: () => safePop(context),
           child: Container(
             margin: const EdgeInsets.all(8),
             decoration: BoxDecoration(
@@ -510,7 +531,7 @@ class _LiveMapScreenState extends State<LiveMapScreen>
             const SizedBox(height: 24),
             ElevatedButton(
               onPressed: () =>
-                  Navigator.of(context).pop(),
+                  safePop(context),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primary,
                 shape: RoundedRectangleBorder(
@@ -535,7 +556,18 @@ class _LiveMapScreenState extends State<LiveMapScreen>
           FlutterMap(
             mapController: _mapCtrl,
             options: MapOptions(
-              initialCenter: (_amOwner ? _ownerLoc : _receiverLoc) ?? _ownerLoc!,
+              // Safe fallback chain: prefer the owner's pin, then the
+              // receiver's pin, then a benign default centred over
+              // India (matches the TapGuard team's primary market).
+              // Previously this used `_ownerLoc!` which threw a
+              // null-check on a null value when the session doc had
+              // not yet propagated either location — black-screening
+              // the device on cold start.
+              initialCenter:
+                  (_amOwner ? _ownerLoc : _receiverLoc) ??
+                      _ownerLoc ??
+                      _receiverLoc ??
+                      const LatLng(20.5937, 78.9629),
               initialZoom: 15,
               interactionOptions: const InteractionOptions(
                 flags: InteractiveFlag.all,

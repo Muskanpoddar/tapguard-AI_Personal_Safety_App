@@ -1,20 +1,31 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/routes/app_routes.dart';
+import '../../data/services/risk/fall_detector.dart';
+import '../../data/services/risk_detection_service.dart';
 import '../contacts/contacts_screen.dart';
 import '../home/home_screen.dart';
 import '../profile/profile_screen.dart';
 
-class MainScreen extends StatefulWidget {
+class MainScreen extends ConsumerStatefulWidget {
   const MainScreen({super.key});
 
   @override
-  State<MainScreen> createState() => _MainScreenState();
+  ConsumerState<MainScreen> createState() => _MainScreenState();
 }
 
-class _MainScreenState extends State<MainScreen> {
+class _MainScreenState extends ConsumerState<MainScreen> {
   int _currentIndex = 0;
+
+  /// Tier 2 — when a fall is confirmed we push the existing
+  /// Walk-Active screen in "fall mode". Use a Set to debounce
+  /// duplicate events fired within the same cooldown window.
+  final Set<DateTime> _fallPushTimestamps = <DateTime>{};
+  StreamSubscription<FallEvent>? _fallSub;
 
   static const _tabs = [
     {'icon': Icons.home_rounded, 'label': 'Home'},
@@ -22,6 +33,55 @@ class _MainScreenState extends State<MainScreen> {
     {'icon': Icons.sos_rounded, 'label': 'SOS'},
     {'icon': Icons.person_rounded, 'label': 'Profile'},
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    // Tier 2 — subscribe to the fall-event stream from the risk
+    // service. We listen in initState (instead of via Riverpod's
+    // listen in build) so we can hold a direct subscription
+    // handle we can `cancel()` on dispose. The
+    // `fallEventStreamProvider` is still available for widgets
+    // that prefer the standard Riverpod pattern; MainScreen just
+    // owns the navigator-push side effect.
+    _fallSub = RiskDetectionService()
+        .fallEventStream
+        .listen(_onFallEvent);
+  }
+
+  @override
+  void dispose() {
+    _fallSub?.cancel();
+    super.dispose();
+  }
+
+  void _onFallEvent(FallEvent e) {
+    if (e.type != FallEventType.confirmed) return;
+    // Debounce: ignore any confirmed event that lands within 5
+    // seconds of a previous push. The detector itself enforces a
+    // 30-second cooldown, but push-and-restore races can produce
+    // duplicates on slow devices.
+    final now = DateTime.now();
+    _fallPushTimestamps.removeWhere(
+      (t) => now.difference(t) > const Duration(seconds: 5),
+    );
+    if (_fallPushTimestamps.any(
+      (t) => now.difference(t) < const Duration(seconds: 5),
+    )) {
+      return;
+    }
+    _fallPushTimestamps.add(now);
+
+    if (!mounted) return;
+    HapticFeedback.heavyImpact();
+    Navigator.of(context).pushNamed(
+      AppRoutes.safetyTimerActive,
+      arguments: {
+        'sessionId': '', // safety-timer-active screen bypasses session lookup in fall mode
+        'isFallAlert': true,
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

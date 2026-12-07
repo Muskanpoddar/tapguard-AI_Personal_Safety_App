@@ -18,6 +18,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import '../../core/navigation/safe_nav.dart';
 import 'package:flutter/services.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/routes/app_routes.dart';
@@ -402,7 +403,7 @@ class _NfcPairingScreenState extends State<NfcPairingScreen>
         leading: GestureDetector(
           onTap: () {
             _cancel(); // stop NFC only
-            if (mounted) Navigator.of(context).pop();
+            if (mounted) safePop(context);
           },
           child: Container(
             margin: const EdgeInsets.all(8),

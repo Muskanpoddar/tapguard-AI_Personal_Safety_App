@@ -14,7 +14,10 @@ final currentUserProvider = StreamProvider<UserModel?>((ref) {
   if (user == null) return Stream.value(null);
 
   return firestore.collection('users').doc(user.uid).snapshots().map((doc) {
-    if (doc.exists) {
+    // exists does NOT guarantee a non-null payload — a Firestore doc
+    // can exist but have null data. Without this guard a null-check
+    // exception surfaces at the worst possible moment.
+    if (doc.exists && doc.data() != null) {
       return UserModel.fromMap(doc.data()!, doc.id);
     }
     return null;
@@ -22,10 +25,12 @@ final currentUserProvider = StreamProvider<UserModel?>((ref) {
 });
 
 // User's trusted contacts
-final userContactsProvider = StreamProvider.family<List<ContactModel>, String>((
-  ref,
-  userId,
-) {
+final userContactsProvider =
+    StreamProvider.family<List<ContactModel>, String>((ref, userId) {
+  // Empty / invalid uid crashes Firestore's `doc('')` with
+  // ArgumentError. Guard so the provider returns an empty list
+  // instead of an unhandled exception.
+  if (userId.isEmpty) return Stream.value(<ContactModel>[]);
   return firestore
       .collection('users')
       .doc(userId)
@@ -56,7 +61,8 @@ final contactDetailsProvider = FutureProvider.family<ContactModel?, String>((
         .doc(contactUid)
         .get();
 
-    if (doc.exists) {
+    // Same null-data guard as above.
+    if (doc.exists && doc.data() != null) {
       return ContactModel.fromMap(doc.data()!, doc.id);
     }
     return null;

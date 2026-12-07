@@ -2,12 +2,14 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import '../../core/navigation/safe_nav.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/routes/app_routes.dart';
 import '../../data/services/auth_session_service.dart';
 import '../../data/services/email_otp_service.dart';
+import '../../data/services/notification_service.dart';
 
 class OtpScreen extends StatefulWidget {
   final String email;
@@ -209,6 +211,13 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
 
     await AuthSessionService.markSessionVerified(widget.email);
     HapticFeedback.heavyImpact();
+
+    // Re-fetch & persist the OneSignal player ID now that we have a
+    // verified auth user. Runs in the background — never blocks
+    // navigation. NotificationService.initialize() already ran in
+    // main() but the player ID may not have been ready then.
+    unawaited(NotificationService().retrySavePlayerId());
+
     await Future.delayed(const Duration(milliseconds: 850));
     if (!mounted) return;
 
@@ -310,7 +319,7 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
   Widget _buildBackButton() => Align(
     alignment: Alignment.centerLeft,
     child: GestureDetector(
-      onTap: () => Navigator.of(context).pop(),
+      onTap: () => safePop(context),
       child: Container(
         width: 40,
         height: 40,
