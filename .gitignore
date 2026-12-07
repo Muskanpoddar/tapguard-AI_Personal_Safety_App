@@ -67,3 +67,10 @@ android/app/google-services.json
 
 # Build artefact that has been known to leak merged keys
 /lib/firebase_options.dart.bak
+
+# Gradle build output (not source)
+android/build/
+android/.gradle/
+
+# Gradle Kotlin session dir
+.kotlin/
